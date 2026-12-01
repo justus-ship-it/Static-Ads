@@ -1620,6 +1620,39 @@ export function judgeMove(seen, move) {
 }
 /** Seconds of the line's clip after a move: its words, and — after a form move — a moment to turn to the camera first. */
 const lineAfterMove = (line, mv) => Math.min(CLIP_SECONDS[1], clipSeconds(line) + (mv?.m.form ? MOVE_TURN : 0));
+/**
+ * A move filmed once for a coach is used again in every other script that coach films (2026-12-01): the rep the owner
+ * has seen is kept, and nothing is pictured or filmed twice. Each coach's store keeps `moves.json` — move and kit →
+ * the start picture, the end picture and the clip that passed — and a script that needs the same move brings those
+ * three in under its own names before anything is made (`adoptMove`). Only a real coach: an invented presenter is a
+ * different person in every script. The LINE after the move is this script's own and is filmed as always.
+ */
+export const MOVES_FILE = "moves.json";
+const moveKey = (mv) => `${mv.m.id}|${mv.k}`;
+/** The rep of this move on file in another of the coach's script stores, with every file still there and its check still passing: { dir, still, end, clip } | null. */
+export function movedElsewhere(gymDir, store, coach, mv) {
+  const root = join(gymDir, CLIPS_DIR); if (!coach || !mv?.m.form || !existsSync(root)) return null;
+  for (const name of readdirSync(root).filter((n) => n.endsWith(`--${coach.key}`)).sort()) {
+    const dir = join(root, name); if (resolve(dir) === resolve(store)) continue;
+    const r = readJson(join(dir, MOVES_FILE))?.[moveKey(mv)]; if (!r) continue;
+    const have = [r.still, r.end, r.clip].every((n) => n && existsSync(join(dir, n))), aside = asideOf(dir), seen = readJson(join(dir, String(r.clip).replace(/\.mp4$/, ".check.json")));
+    if (have && !aside.has(r.clip) && seen && (judgeMove(seen, mv).passed || ownerKeptClip(dir, join(dir, r.clip)))) return { dir, from: name, still: r.still, end: r.end, clip: r.clip };
+  }
+  return null;
+}
+/** Bring another script's rep of this move into this store under this cut's own names (the pictures, the clip and their checks). True when it was brought in. */
+function adoptMove({ gymDir, store, coach, i, mv, still }) {
+  if (existsSync(still)) return null;
+  const r = movedElsewhere(gymDir, store, coach, mv); if (!r) return null;
+  mkdirSync(store, { recursive: true });
+  const cp = (from, to) => { if (existsSync(from)) copyFileSync(from, to); }, src = (n) => join(r.dir, n), end = endOf(still), clip = join(store, `${moveBase(i, mv, still)}.mp4`);
+  cp(src(r.still), still); cp(src(r.still.replace(/\.jpg$/, ".same.json")), still.replace(/\.jpg$/, ".same.json"));
+  cp(src(r.end), end); cp(src(r.end.replace(/\.jpg$/, ".form.json")), end.replace(/\.jpg$/, ".form.json"));
+  cp(src(r.clip), clip); cp(src(r.clip.replace(/\.mp4$/, ".check.json")), clip.replace(/\.mp4$/, ".check.json"));
+  return r.from;
+}
+/** A rep that passed is put on the store's list of moves, for the coach's other scripts. */
+function noteMove(store, mv, { still, end, clip }) { const p = join(store, MOVES_FILE), all = readJson(p) || {}; all[moveKey(mv)] = { still: basename(still), end: basename(end), clip: basename(clip), on: today() }; writeFileSync(p, JSON.stringify(all, null, 2) + "\n"); }
 const moveBase = (i, mv, still) => `line-${i + 1}-move-${sha(`${mv.m.id}|${mv.k}|${basename(still)}`).slice(0, 6)}`;
 const frameOf = (clip) => clip.replace(/\.mp4$/, ".last.png");
 /**
@@ -1884,9 +1917,11 @@ export function videoNeeds({ gymDir, script, areas = [""], room = null, profile 
   const usedUp = (all, live) => live.length > 0 && all.length >= takes + (all.length - live.length), moveCounted = new Set();
   for (const [i, raw] of said.entries()) {
     const mv = moves[i], still = presenter && room ? stillName(i, cutStillPrompt(i, presenter, profile, mv, kit), room) : null, perArea = /\{AREA\}/.test(raw);
-    if ((!still || !files.includes(still)) && !(coach && !mv)) images++;
+    // A coach's rep of this move on file in another script is used again: no picture and no seconds for the move.
+    const reuse = !!(coach && mv?.m.form && still && !files.includes(still) && movedElsewhere(gymDir, store, coach, mv));
+    if ((!still || !files.includes(still)) && !(coach && !mv) && !reuse) images++;
     // A form move has a second picture, its end position (made once; a second try only when the first is wrong).
-    if (mv?.m.form && !(still && [0, 1, 2].some((n) => files.includes(basename(endOf(still, n)))))) images++;
+    if (mv?.m.form && !reuse && !(still && [0, 1, 2].some((n) => files.includes(basename(endOf(still, n)))))) images++;
     for (const area of perArea ? (areas.length ? areas : [""]) : [null]) {
       const line = fillLine(raw, area || ""), say = saidIn(line, saidList), note = saidNote(say), names = still ? [clipName(i, line, still, area, perArea, note), clipName(i, line, altOf(still), area, perArea, note)] : [];
       const mine = files.filter((f) => /\.mp4$/.test(f) && names.some((nm) => f === `${nm}.mp4` || f.startsWith(`${nm}-take`))), live = mine.filter((f) => !aside.has(f));
@@ -1898,7 +1933,7 @@ export function videoNeeds({ gymDir, script, areas = [""], room = null, profile 
         const on = lOk && (!!mOk || lKept), flagged = !on && ((lOk && !mOk && usedUp(mAll, mLive)) || (!lOk && usedUp(lAll, lLive)));
         const again = !mUse || (!mOk && !usedUp(mAll, mLive)), first = !moveCounted.has(i); moveCounted.add(i);
         const lineS = lineAfterMove(line, mv);
-        clips.push({ line, area, seconds: on ? (first ? MOVE_SECONDS : 0) + lineS : (again && first ? MOVE_SECONDS : 0) + (again || !lOk ? lineS : 0), move: moveLabel(mv), on_file: on, flagged });
+        clips.push({ line, area, seconds: on ? (first ? MOVE_SECONDS : 0) + lineS : (again && first && !reuse ? MOVE_SECONDS : 0) + (again || !lOk ? lineS : 0), move: moveLabel(mv), on_file: on, flagged });
         continue;
       }
       clips.push({ line, area, seconds: cutSeconds(line, mv), ...(mv ? { move: moveLabel(mv) } : {}), on_file, flagged: !on_file && live.length > 0 && mine.length >= takes + (mine.length - live.length) });
@@ -1970,6 +2005,7 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
     const kit = kind === "active" ? await readKit({ gymDir, room: coach ? null : room, models, spent, log }) : null, moves = kind === "active" ? movesFor(script, { kit, closing, clear: !!coach }) : said.map(() => null);
     if (coach) log(`${coach.name} presents: ${Math.min(coach.starts.length, said.length)} real picture(s) to start from${coach.voice ? "" : " (no voice description on file: a plain one is asked for)"}`);
     for (const i of moves.keys()) if (moves[i] && existsSync(join(store, standingMark(i)))) { log(`${label(i)}: filmed standing (${readJson(join(store, standingMark(i)))?.why || "its move could not be filmed"})`); moves[i] = null; }
+    if (coach) for (const [i, mv] of moves.entries()) if (mv?.m.form) { const from = adoptMove({ gymDir, store, coach, i, mv, still: join(store, stillName(i, cutStillPrompt(i, presenter, profile, mv, kit), room)) }); if (from) log(`${label(i)}: ${moveLabel(mv)} — the rep ${coach.name} filmed for another script is used again (nothing is pictured or filmed for the move)`); }
     if (kind === "active") log(`with exercises — ${moves.map((mv, i) => `${label(i)}: ${mv ? `${moveLabel(mv)}${mv.m.kind === "move" ? ", then the line" : ""}` : "standing"}`).join(" · ")}`);
     // A still for each line: the first from the room, the rest from the first (the same person) and the room. A cut
     // that opens on a move is pictured in its start position; the presenter's own picture is made first all the same.
@@ -2077,6 +2113,7 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
         // The frame the line's clip starts from: a form move comes back onto its start (the rep is the way there and the same frames backward), any other ends where it ended.
         const frame = frameOf(best.file); if (!existsSync(frame)) ff(formed ? ["-i", best.file, "-frames:v", "1", "-update", "1", frame] : ["-sseof", "-0.25", "-i", best.file, "-update", "1", frame]);
         const play = formed && best.passed ? (existsSync(repOf(best.file)) ? repOf(best.file) : makeRep(best.file)) : null;
+        if (coach && formed && best.passed && end?.file) noteMove(store, mv, { still: stills[i], end: end.file, clip: best.file });
         r = { file: best.file, frame, ...(play ? { play } : {}), passed: best.passed, why: best.passed ? null : best.why, kind: best.passed ? null : best.kind, all: judged.map((x) => basename(x.file)), judged: judged.map((x) => ({ file: x.file, passed: x.passed })) };
       } else if (formed) r = { file: null, passed: false, why: refused ? "its move was refused by Google's video model" : "its move could not be filmed" };
       else log(`  ${label(i)}: the move could not be filmed on its own: the cut is filmed the old way, the move and the line in one clip`);

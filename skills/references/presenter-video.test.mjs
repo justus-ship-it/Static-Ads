@@ -1256,3 +1256,35 @@ test("PV21 proper form (2026-12-01, the owner: \"every single one of the exercis
     assert.ok(Y.tally.failed >= 2 * MOVE_SECONDS, "what was filmed and not used is counted");
   } finally { rmSync(C.d, { recursive: true, force: true }); }
 });
+
+test("PV22 a move filmed once for a coach is used again in the coach's other scripts (2026-12-01): the start picture, the end picture and the rep that passed are brought into the next script's store under its own names — nothing is pictured or filmed for the move, the plan counts neither, and only the line after it is filmed; a rep set aside is not brought in; an invented presenter shares nothing", async (t) => {
+  if (!hasFfmpeg()) return t.skip("ffmpeg is not installed");
+  const { movedElsewhere, MOVES_FILE, MOVES, MOVE_SECONDS, MOVE_TURN, formChecks, moveLabel, setAside } = await import("./presenter-video.mjs"), { readdirSync } = await import("node:fs");
+  const { d, g, profile, room } = gym();
+  try {
+    const sd = join(g, "brand-assets", "video-samples", "starts", "mei"); mkdirSync(sd, { recursive: true });
+    const starts = ["video-01-4.2-close.jpg", "video-02-6.2-close.jpg"].map((n, i) => { const f = join(sd, n); writeFileSync(f, Buffer.concat([PNG, Buffer.from([i])])); return f; });
+    const coach = { id: "coach-mei", key: "mei", name: "Mei", voice: "a clear voice", starts, refs: starts, wears: { top: "black T-shirt", bottom: "black shorts", glasses: false }, uniform: { words: "STRONGER THAN YESTERDAY", logo: "a hexagon" } };
+    const okFor = (move) => ({ answers: formChecks(move).map((c) => c.ok[0]), facing_same: true, kit_ok: true }), fine = { same_person: true, differences: [], shirt_changed: false, wall_changed: false, wall_lettering: [] };
+    const models = () => { const F = fakes({ lettering: () => [{ text: "STRONGER THAN YESTERDAY", on: "clothing" }], moved: () => true }); F.models.kit = async () => []; F.models.form = async ({ move }) => okFor(move); F.models.same = async () => fine; return F; };
+    // No kit in the room: the one move a coach can do is the bodyweight squat, on the first cut of every script.
+    const A = addScript(g, { lines: GOOD, offer: OFFER }, { profile }), B = addScript(g, { lines: ["People in {AREA}, listen up. If you feel tired every day after lunch and want that to change, keep watching.", GOOD[1], GOOD[2]], offer: OFFER }, { profile });
+    const run = (script, F, logs = []) => makePresenterVideos({ gymDir: g, outDir: join(g, "o", script.id), script, areas: ["BISHAN"], offer: OFFER, profile, coach, room, kind: "active", caps: { seconds: 300, images: 6 }, takes: 2, models: F.models, log: (m) => logs.push(m) });
+    const FA = models(), RA = await run(A, FA), storeA = join(g, "video-clips", `${A.id}--mei`), storeB = join(g, "video-clips", `${B.id}--mei`), squat = { m: MOVES.find((m) => m.id === "squat"), k: "" };
+    assert.deepEqual([RA.videos[0].moves.map((m) => m.move), FA.calls.image.length, FA.calls.clip.filter((c) => c.last).length, Object.keys(JSON.parse(readFileSync(join(storeA, MOVES_FILE), "utf-8")))], [["bodyweight squats"], 2, 1, ["squat|"]], "the first script: the move's two pictures and its clip, and the rep goes on the coach's list");
+    // The second script: the plan already counts the rep as on file — its lines alone, and no picture.
+    const need = videoNeeds({ gymDir: g, script: B, areas: ["BISHAN"], room, profile, kind: "active", coach });
+    assert.deepEqual([need.images, need.clips[0].move, need.seconds], [0, "bodyweight squats", need.clips.reduce((s, c, i) => s + clipSeconds(c.line) + (i === 0 ? MOVE_TURN : 0), 0)], "nothing to picture, no seconds for the move: the line after it and the other lines");
+    assert.equal(movedElsewhere(g, storeB, coach, squat).from, `${A.id}--mei`);
+    const FB = models(), logsB = [], RB = await run(B, FB, logsB), vB = RB.videos[0];
+    assert.deepEqual([FB.calls.image.length, FB.calls.clip.filter((c) => c.last).length, FB.calls.clip.length, vB.moves.map((m) => m.move), vB.flags, vB.failed], [0, 0, 3, ["bodyweight squats"], undefined, undefined], "no picture, no move clip: three lines filmed, the first from the rep's own first frame");
+    assert.ok(logsB.some((m) => /^line 1: bodyweight squats — the rep Mei filmed for another script is used again \(nothing is pictured or filmed for the move\)$/.test(m)), logsB.join("\n"));
+    assert.ok(/-move-[0-9a-f]{6}\.last\.png$/.test(FB.calls.clip.find((c) => /line-1-/.test(c.out)).image) && existsSync(join(storeB, MOVES_FILE)), "its line starts from the frame the rep comes back to, and the rep is on this store's list too");
+    assert.ok(Math.abs(vB.parts[1].at - (2 * MOVE_SECONDS / 1.2 + (vB.lines[0].speech.kept[1] - vB.lines[0].speech.kept[0]))) < 0.2, "the rep plays whole before the line");
+    // A rep the owner set aside is not brought in; another coach, or the invented presenter, has none.
+    const C = addScript(g, { lines: ["People in {AREA}, this is for you. If your clothes feel tight and you want to feel good in them again, keep watching.", GOOD[1], GOOD[2]], offer: OFFER }, { profile }), storeC = join(g, "video-clips", `${C.id}--mei`);
+    for (const s of [storeA, storeB]) setAside(s, readdirSync(s).filter((n) => /^line-\d+-move-[0-9a-f]{6}\.mp4$/.test(n)), "not his best squat");
+    assert.equal(movedElsewhere(g, storeC, coach, squat), null);
+    assert.equal(movedElsewhere(g, storeC, { ...coach, key: "sam" }, squat), null); assert.equal(movedElsewhere(g, storeC, null, squat), null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
