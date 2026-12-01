@@ -37,7 +37,7 @@ import {
 import { imageSize, ownerKept, OWNER_KEPT } from "../skills/references/check-visual.mjs";
 import { metaConfig, graphClient, checkLink, META_API_VERSION, META_PERMISSIONS, META_ENV_KEYS, scrubTokens } from "../skills/references/meta-api.mjs";
 import { readWordings, addWording, editWording, deleteWording, recordUse, wordingProblems } from "../skills/references/ad-wordings.mjs";
-import { buildPlan, keptAds, CTA_TYPES, findIdentity, setIdentity, regulatedFor, hasIdentity, findPin, publishReadiness, remakePreview, ADSET_MAX_ADS, formSwapPreview } from "../skills/references/meta-publish.mjs";
+import { buildPlan, keptAds, CTA_TYPES, findIdentity, setIdentity, regulatedFor, hasIdentity, findPin, publishReadiness, remakePreview, ADSET_MAX_ADS, formSwapPreview, uploadChecks, firstAdOf, adsSignature, adoptHandFix } from "../skills/references/meta-publish.mjs";
 import { readForms, templateFrom, proposeForm, formProblems, createForm, readLeadForms, writeLeadForms, withWhatsapp, whatsappFor, whatsappOf, markWhatsappChecked, normPhone } from "../skills/references/lead-forms.mjs";
 import { runImport, importProposal, applyImport, readImport, STEPS as IMPORT_STEPS, HISTORY_TOP } from "../skills/references/import-gym.mjs";
 import { TARGETING_LIBRARY_DIR, readLibrary as readTargetingLibrary, seedDrafts as seedTargetingDrafts, liveEntries as liveTargeting, approveEntry as approveTargeting, retireEntry as retireTargeting, restoreEntry as restoreTargeting, addEntry as addTargeting, asPreset as libraryPreset } from "../skills/references/targeting-library.mjs";
@@ -1023,7 +1023,9 @@ function formNameFor(dir, profile, id) {
 /** The publish settings a screen may save: shapes only; the plan builder applies its own rules on the values. */
 function settingsProblem(b) {
   if (!isPlainObject(b)) return "settings must be an object";
-  for (const k of Object.keys(b)) if (!["campaign", "adsets", "words", "destination", "copy", "updated"].includes(k)) return `unknown setting "${k}"`;
+  for (const k of Object.keys(b)) if (!["campaign", "adsets", "words", "destination", "copy", "checked", "updated"].includes(k)) return `unknown setting "${k}"`;
+  // The owner's two checks on an upload (2026-12-01): the first ad's id, and the signature of the ads whose WhatsApp number he set by hand.
+  if (b.checked != null && (!isPlainObject(b.checked) || Object.keys(b.checked).some((k) => !["first_ad", "whatsapp"].includes(k)) || (b.checked.first_ad != null && !/^\d{5,25}$/.test(String(b.checked.first_ad))) || (b.checked.whatsapp != null && !/^[0-9a-f]{8,64}$/.test(String(b.checked.whatsapp))))) return "checked: the first ad's id, and the ads whose WhatsApp number was set";
   if (b.copy != null && (!isPlainObject(b.copy) || (b.copy.max_options != null && !(Number.isInteger(b.copy.max_options) && b.copy.max_options >= 1 && b.copy.max_options <= MAX_OPTIONS)))) return `copy: text options per ad is a whole number, 1 to ${MAX_OPTIONS}`;
   if (b.copy != null && b.copy.max_headlines != null && !(Number.isInteger(b.copy.max_headlines) && b.copy.max_headlines >= 1 && b.copy.max_headlines <= MAX_OPTIONS)) return `copy: headlines per ad is a whole number, 1 to ${MAX_OPTIONS}`;
   const str = (v, max) => v == null || (typeof v === "string" && v.length <= max && !/[\r\n]/.test(v));
@@ -2541,7 +2543,7 @@ const server = createServer(async (req, res) => {
         if (rid && req.method === "PUT") { const { note, retired } = await readBody(req); return view({ ref: editCopyRef(dir, decodeURIComponent(rid), { note, retired }) }); }
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
-    const rv = p.match(/^\/api\/client\/([^/]+)\/batch\/([^/]+)\/(progress|review|picks|publish|results|results\/pull|drift\/take|video\/take|grow|add-ads|footage-words|testimonials|testimonials\/read|testimonials\/draft|testimonials\/name)$/);
+    const rv = p.match(/^\/api\/client\/([^/]+)\/batch\/([^/]+)\/(progress|review|picks|publish|results|results\/pull|drift\/take|upload-check|video\/take|grow|add-ads|footage-words|testimonials|testimonials\/read|testimonials\/draft|testimonials\/name)$/);
     if (rv) {
       const [, gym, id, what] = rv;
       if (!okSlug(gym) || !existsSync(brandDir(gym))) return json(res, 400, { error: "bad gym" });
@@ -2588,7 +2590,7 @@ const server = createServer(async (req, res) => {
         const form_whatsapp = plan.lead_form_id ? whatsappOf(readLeadForms(dir), plan.lead_form_id) : null;
         const readiness = publishReadiness(plan, { formName: lead_form_name, formWhatsapp: form_whatsapp });
         const thumbs = Object.fromEntries(kept.map((a) => [a.folder, { url: fileUrl(gym, join(out, a.file)), story: a.story ? fileUrl(gym, join(out, a.story)) : null }]));
-        return json(res, 200, { plan, readiness, merged: batch?.imported === MERGED ? { from: (batch.merged_from || []).map((x) => x.batch || x), on_meta: !!readJsonFile(join(out, "publish.json"))?.campaign?.id } : null, lead_form_name, form_whatsapp, whatsapp: profile.meta_assets?.lead_form_whatsapp || null, form_swap: formSwapFor(dir, profile, plan, out), settings, settings_version: settingsVersion(settingsPath), thumbs, identity, pin_fill, presets_import, offer: batch?.offer || batch?.ads?.[0]?.words?.offer || null, pins: profile.targeting_defaults?.geo?.radius_pins || [], presets: [...liveTargeting(library).filter((e) => e.approved_on).map((e) => ({ id: `lib:${e.id}`, name: e.name, summary: summarise(e.spec), cost_per_lead: null, group: "shared", audience: e.audience, role: e.role })), ...livePresets(presets).map((p) => ({ id: p.id, name: p.name, summary: p.summary, cost_per_lead: p.stats?.cost_per_lead ?? null, group: "account", retargeting: isRetargeting(p) }))], cta: Object.fromEntries(Object.keys(CTA_TYPES).map((k) => [k, ctaLabel(k, gymLanguage(profile))])), words: { offer: batch.ads?.[0]?.words?.offer || null, audience: batch.ads?.[0]?.words?.audience || null, locations: [...new Set(batch.ads.map((a) => a.location))], areas: [...new Set(batch.ads.map((a) => a.location))].map(titleCase) }, copy: { drafts: readCopy(out).drafts, flat: flatCopies(out).map((d) => d.id), references: referencesFor(dir).length, library: { copy: liveEntries(undefined, "copy").length, headline: liveEntries(undefined, "headline").length }, max_options: MAX_OPTIONS }, published: readJsonFile(join(out, "publish.json")), room: roomFor(plan, out),
+        return json(res, 200, { plan, readiness, merged: batch?.imported === MERGED ? { from: (batch.merged_from || []).map((x) => x.batch || x), on_meta: !!readJsonFile(join(out, "publish.json"))?.campaign?.id } : null, lead_form_name, form_whatsapp, whatsapp: profile.meta_assets?.lead_form_whatsapp || null, upload: uploadChecks(plan, readJsonFile(join(out, "publish.json")), settings, { whatsapp: profile.meta_assets?.lead_form_whatsapp || null, formWhatsapp: !!form_whatsapp?.whatsapp }), form_swap: formSwapFor(dir, profile, plan, out), settings, settings_version: settingsVersion(settingsPath), thumbs, identity, pin_fill, presets_import, offer: batch?.offer || batch?.ads?.[0]?.words?.offer || null, pins: profile.targeting_defaults?.geo?.radius_pins || [], presets: [...liveTargeting(library).filter((e) => e.approved_on).map((e) => ({ id: `lib:${e.id}`, name: e.name, summary: summarise(e.spec), cost_per_lead: null, group: "shared", audience: e.audience, role: e.role })), ...livePresets(presets).map((p) => ({ id: p.id, name: p.name, summary: p.summary, cost_per_lead: p.stats?.cost_per_lead ?? null, group: "account", retargeting: isRetargeting(p) }))], cta: Object.fromEntries(Object.keys(CTA_TYPES).map((k) => [k, ctaLabel(k, gymLanguage(profile))])), words: { offer: batch.ads?.[0]?.words?.offer || null, audience: batch.ads?.[0]?.words?.audience || null, locations: [...new Set(batch.ads.map((a) => a.location))], areas: [...new Set(batch.ads.map((a) => a.location))].map(titleCase) }, copy: { drafts: readCopy(out).drafts, flat: flatCopies(out).map((d) => d.id), references: referencesFor(dir).length, library: { copy: liveEntries(undefined, "copy").length, headline: liveEntries(undefined, "headline").length }, max_options: MAX_OPTIONS }, published: readJsonFile(join(out, "publish.json")), room: roomFor(plan, out),
           // Testimonial videos and their own copy (2026-11-22): each video with what was read of it and its drafts; null for a batch with none.
           testimonials: (() => { const all = testimonialAds(out); if (!all.length) return null; const unread = all.filter((a) => !readTestimonialReadings(out).videos[a.id]?.reading).length; return { videos: testimonialsView(out), unread, per_video: TESTIMONIAL_COPIES, usd_read: Math.round(unread * TESTIMONIAL_USD * 100) / 100 }; })() });
       }
@@ -2619,6 +2621,40 @@ const server = createServer(async (req, res) => {
           const r = await draftTestimonialCopy({ brandDir: dir, batchDir: out, only });
           return json(res, 200, { ok: true, drafted: r.videos.reduce((t, v) => t + v.added, 0), dropped: r.videos.reduce((t, v) => t + v.dropped.length, 0), videos: testimonialsView(out) });
         } catch (e) { return json(res, 400, { error: scrubTokens(plainGemini(e)) }); }
+      }
+      // The owner's two checks on an upload (2026-12-01). { first: true } — he looked at the first ad in Ads Manager and it is
+      // right: the ad is read back from Meta once (read-only) and what he changed by hand there is taken — a creative made
+      // in Ads Manager is the ad's from now on, and a form he put on it becomes this campaign's form, confirmed, so the
+      // rest are made with it. { whatsapp: true } — he set the WhatsApp number on every ad by hand; kept with the ads'
+      // signature, so an ad made or remade later asks again. false takes either back. Nothing is written to Meta.
+      if (what === "upload-check" && req.method === "POST") {
+        const body = await readBody(req), settingsPath = join(out, "publish-settings.json"), recPath = join(out, "publish.json");
+        if (!isPlainObject(body) || [body.first, body.whatsapp].filter((x) => typeof x === "boolean").length !== 1) return json(res, 400, { error: "say which check: the first ad, or the WhatsApp number on every ad" });
+        const rec = readJsonFile(recPath), first = firstAdOf(rec);
+        if (!first) return json(res, 409, { error: "nothing of this campaign is on Facebook yet" });
+        const settings = readJsonFile(settingsPath) || {}, saveSettings = () => writeWhole(settingsPath, JSON.stringify({ ...settings, updated: new Date().toISOString() }, null, 2) + "\n");
+        settings.checked = { ...(settings.checked || {}) };
+        if (typeof body.whatsapp === "boolean") { if (body.whatsapp) settings.checked.whatsapp = adsSignature(rec); else delete settings.checked.whatsapp; saveSettings(); return json(res, 200, { ok: true, whatsapp: body.whatsapp }); }
+        if (!body.first) { delete settings.checked.first_ad; saveSettings(); return json(res, 200, { ok: true, first: false }); }
+        const profile = readJsonFile(join(dir, "gym-profile.json")) || {}, planWith = (s) => buildPlan({ library: targetingLibrary(), profile, batch: readJsonFile(join(out, "batch.json")), kept: keptAds(out), presets: readPresets(dir), settings: s, copies: keptCopies(out), headlines: keptCopies(out, "headline"), own: ownCopies(out) });
+        const taken = { read: false, why: null, creative: false, form: null };
+        try {
+          const cfg = metaConfig({ gym });
+          if (!cfg.token) throw new Error("the Meta link is not set up");
+          const client = graphClient({ config: cfg }), live = await client.get(first.ad_id, { fields: "id,creative{id,asset_feed_spec{call_to_actions},object_story_spec}" });
+          const form = JSON.stringify(live.creative || {}).match(/"lead_gen_form_id":"(\d+)"/)?.[1] || null, was = planWith(settings).lead_form_id || null;
+          taken.read = true;
+          if (form && String(form) !== String(was || "")) { settings.destination = { ...(settings.destination || {}), lead_form_id: String(form), form_confirmed: String(form) }; taken.form = { id: String(form), was: was ? String(was) : null, name: null }; }
+          const planAd = planWith(settings).ads.find((a) => a.folder === first.folder) || null, r = adoptHandFix(rec, first.folder, { creative_id: live.creative?.id, form_id: form }, planAd);
+          taken.creative = !!r.creative;
+          if (r.changed) writeWhole(recPath, JSON.stringify(rec, null, 2));
+          if (taken.form) { // the form's name and button, for the screen (best effort; through the Page's own token)
+            try { const pageId = profile.meta_assets?.page_id, token = await client.pageToken(pageId), fm = await client.get(String(form), { fields: "id,name,status,thank_you_page{button_type}" }, { token }), data = readLeadForms(dir);
+              (data.seen ||= {})[String(form)] = { ...(data.seen[String(form)] || {}), name: fm.name || null, status: fm.status || null, button: fm.thank_you_page?.button_type || null, number: data.seen[String(form)]?.number ?? null }; writeLeadForms(dir, data); taken.form.name = fm.name || null; } catch { /* the name stays unknown */ }
+          }
+        } catch (e) { taken.why = scrubTokens(String(e.message || e)).slice(0, 300); }
+        settings.checked.first_ad = first.ad_id; saveSettings();
+        return json(res, 200, { ok: true, first: true, taken });
       }
       if (what === "drift/take" && req.method === "POST") {
         const { kind, callout, side } = await readBody(req);
@@ -3043,7 +3079,10 @@ const server = createServer(async (req, res) => {
             if (!Number.isInteger(c.archive_removed) || c.archive_removed !== (room?.archive_removed || 0)) return json(res, 409, { error: `the ads you took out, to archive, are not what was confirmed (${room?.archive_removed || 0} now): read the Publish Ads screen again and confirm` });
             archiveRemoved = true;
           }
-          body.confirm = { first: c.first ?? null, archive, archive_removed: archiveRemoved };
+          // Always one ad first (2026-12-01): a campaign of several ads with nothing on Facebook yet makes ONE, whatever was asked;
+          // the owner checks it in Ads Manager, then the next run makes the rest.
+          const oneFirst = uploadChecks(plan, readJsonFile(join(out, "publish.json")), {}).one_first;
+          body.confirm = { first: oneFirst ? 1 : c.first ?? null, archive, archive_removed: archiveRemoved };
         } else if (spec.spends === "form-swap") {
           // What was confirmed must be what is true now: the form the ads are given, and which ads.
           const c = body.confirm || {}, dir = brandDir(body.gym), out = join(dir, "outputs", body.batch), profile = readJsonFile(join(dir, "gym-profile.json")) || {};

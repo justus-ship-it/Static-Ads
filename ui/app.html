@@ -4082,6 +4082,7 @@ function publishedCard(rec, P){
       <span>Ads</span><div>${made} made${X && Object.values(X.ads||{}).length ? ` · on Meta now: ${Object.entries(Object.values(X.ads).reduce((m,a)=>(m[a.words]=(m[a.words]||0)+1,m),{})).map(([w,n])=>`${n} ${esc(w)}`).join(', ')}` : ', all paused as made'}${rec.superseded?.length?` · ${rec.superseded.length} remade (the old ones stay paused)`:''}${stale.length?` · <span style="color:var(--warn)">${stale.length} on Meta but no longer kept here (paused; pause or delete them in Ads Manager)</span>`:''}</div>
       ${rec.error?`<span>Stopped</span><div style="color:var(--err)">${esc(rec.error.step)} ${esc(rec.error.what||'')}: ${esc(rec.error.message)}</div>`:''}
       <span>Last run</span><div>${rec.runs?.length?esc((rec.runs.at(-1).finished||rec.runs.at(-1).started).slice(0,16).replace('T',' ')):'—'}</div></div>${numbers}
+    ${firstAdBlock(PB.data, rec, P, url)}${waAdsBlock(PB.data, rec, url)}
     ${rec.done?`<div class="hint" id="pbBack" style="margin-top:10px">The cycle goes round: once these ads have run a few days, read what they did on <a href="#" onclick="go('results');return false">Review Data →</a> and the next batch starts from there.</div>`:''}</div>`;
 }
 /** Before you create (2026-10-11): what is usually a mistake, in words, with where to fix it; none of it stops the create. */
@@ -4110,16 +4111,68 @@ function driftButtons(d, batch){
 }
 async function pbPull(){ PB.busy = true; PB.error = null; paintPublish($('#view')); try { const ra = await api(`/api/client/${PB.gym}/batch/${PB.id}/results/pull`, { method:'POST', body:{} }); PB.results = ra.results; PB.texts = ra.texts || []; } catch(e){ PB.error = e.message; } PB.busy = false; paintPublish($('#view')); }
 function pbCreateConfirm(){
-  const P = PB.data.plan, cur = P.currency, made = Object.keys(PB.data.published?.ads||{}).length;
+  const P = PB.data.plan, cur = P.currency, made = Object.keys(PB.data.published?.ads||{}).length, left = P.ads.filter(a => !(PB.data.published?.ads||{})[a.folder]).length;
+  // Always one ad first (2026-12-01, the owner: "it's always one ad first, verify, then the agent uploads the rest"): while
+  // nothing of a campaign of several ads is on Facebook, the one thing this dialog makes is the campaign, one ad set and
+  // ONE ad. The server holds the same rule. He checks that ad in Ads Manager and ticks it; the next press makes the rest.
+  const U = PB.data.upload || {}, one = U.one_first && P.ads[0] ? { folder: P.ads[0].folder, adset: P.ads[0].adset, video: !!P.ads[0].video } : null, W = U.whatsapp || {};
+  const unchecked = !one && U.first && !U.first.checked && left > 0;
   $('#bModal').innerHTML = `<div class="modal" onclick="if(event.target===this)bClose()"><div class="card">
-    <h2>${made?'Continue creating on Facebook?':'Create on Facebook?'}</h2>
-    <p class="hint">In ${esc(STATE.profile?.display_name||STATE.sel)}'s ad account: the campaign, ${P.counts.adsets} ad set${P.counts.adsets===1?'':'s'} and ${P.counts.ads} ad${P.counts.ads===1?'':'s'} as shown on this screen — every object <b>paused</b>. Nothing runs or spends until you switch it on in Ads Manager. Made already: ${made} ad${made===1?'':'s'}, reused.${P.counts.videos?` <span id="pbCreateVideo">${P.counts.videos} of the ads ${P.counts.videos===1?'is a video':'are videos'}: each is uploaded to the ad account and Meta takes a minute or two to process it before its ad can be made, so this run takes longer.</span>`:''}</p>
+    <h2>${one?'Create the first ad on Facebook?':made?'Continue creating on Facebook?':'Create on Facebook?'}</h2>
+    <p class="hint">In ${esc(STATE.profile?.display_name||STATE.sel)}'s ad account: ${one ? `the campaign, the ad set <b>${esc(one.adset)}</b> and <b>one</b> ad` : `the campaign, ${P.counts.adsets} ad set${P.counts.adsets===1?'':'s'} and ${P.counts.ads} ad${P.counts.ads===1?'':'s'} as shown on this screen`} — every object <b>paused</b>. Nothing runs or spends until you switch it on in Ads Manager.${one?'':` Made already: ${made} ad${made===1?'':'s'}, reused.`}${!one&&P.counts.videos?` <span id="pbCreateVideo">${P.counts.videos} of the ads ${P.counts.videos===1?'is a video':'are videos'}: each is uploaded to the ad account and Meta takes a minute or two to process it before its ad can be made, so this run takes longer.</span>`:''}</p>
     <div class="summary"><b>${esc(P.campaign.name)}</b> · ${money(P.budget.per_day_total,cur)} a day once switched on${P.words.placeholders.length?' · <span style="color:var(--warn)">placeholder words</span>':''}</div>
     <div class="summary" id="pbCreateForm" style="margin-top:-4px">Leads go to the form <b>${esc(PB.data.lead_form_name || P.lead_form_id || 'none')}</b> ${pbFormConfirmed() ? '<span class="pill on">confirmed</span>' : `<span class="pill warn">not confirmed yet</span> <a href="#" onclick="bClose();pbFormChoose();return false">choose and confirm it first</a>`}</div>
     ${PB.data.form_swap?.ads ? `<div class="summary" id="pbCreateSwap" style="margin-top:-4px;border-color:var(--err)"><b>${PB.data.form_swap.ads} ad${PB.data.form_swap.ads===1?'':'s'} on Facebook differ${PB.data.form_swap.ads===1?'s':''} from this campaign only by ${PB.data.form_swap.ads===1?'its':'their'} lead form.</b> Creating would make ${PB.data.form_swap.ads===1?'it':'them'} again as new paused ads beside the old ones. <a href="#" onclick="bClose();pbJump('swap');return false">Change the form on the ads instead</a>: each keeps its id, its results and whether it is on.</div>` : ''}
     ${pbRoomBlock()}
-    <div class="row"><label for="pbFirst" style="margin:0">Only the first</label><input id="pbFirst" type="number" min="1" max="${P.counts.ads}" placeholder="all" style="width:80px"><span class="hint" style="margin:0">ads this run (leave empty for all ${P.counts.ads})</span></div>
-    <div class="row" style="margin-top:12px"><button onclick="bClose()">Cancel</button><div class="spacer"></div><button class="primary" onclick="pbCreateGo()">Yes, create them paused</button></div></div></div>`;
+    ${one ? `<div class="summary" id="pbTestOne" style="margin-top:-4px;border-color:var(--navy)"><b>One ad first, always.</b> This makes ONE ad — <b>${esc(one.folder)}</b>${one.video?' (a video)':''} — and stops. You check the campaign, the ad set and that ad in Ads Manager and fix anything that is wrong there; then you tick it here and the app makes the other ${P.counts.ads-1}${P.counts.adsets>1?` and the other ${P.counts.adsets-1} ad set${P.counts.adsets===2?'':'s'}`:''}. Nothing is made twice.</div>` : ''}
+    ${unchecked ? `<div class="summary" id="pbCreateUnchecked" style="margin-top:-4px;border-color:var(--warn)"><b>The first ad is not ticked as checked yet.</b> The other ${left} are made the way that one was: look at it in Ads Manager first. <a href="#" onclick="bClose();pbJumpTo('#pbFirst');return false">Show what to check</a></div>` : ''}
+    ${!one && W.needed ? `<div class="summary" id="pbCreateWa" style="margin-top:-4px">After this run, by hand: <b>Identity → WhatsApp phone number</b> on every ad${W.number?` (${esc(W.number)})`:''}. Facebook fills in the Page's own number and the app cannot set it. This screen reminds you.</div>` : ''}
+    ${one ? '' : `<details class="how" id="pbFirstMore"><summary>Only some of them this run</summary><div class="row" style="margin-top:6px"><label for="pbFirst" style="margin:0">Only the first</label><input id="pbFirst" type="number" min="1" max="${P.counts.ads}" placeholder="all" style="width:80px"><span class="hint" style="margin:0">ads of the plan this run (leave empty for all ${P.counts.ads})</span></div></details>`}
+    <div class="row" style="margin-top:12px;gap:8px"><button onclick="bClose()">Cancel</button><div class="spacer"></div>${one
+      ? `<button class="primary" id="pbCreateOne" onclick="pbCreateGo(true)">Create the first ad, paused</button>`
+      : `<button class="primary" id="pbCreateAll" onclick="pbCreateGo()">Yes, create ${made&&left>0?`the other ${left}`:'them'} paused</button>`}</div></div></div>`;
+}
+/** Scroll to a block of the Publish screen and flash it. */
+function pbJumpTo(sel){ const el = document.querySelector(sel); if (!el) return; el.scrollIntoView({ behavior:'smooth', block:'center' }); el.style.outline = '2px solid var(--navy)'; setTimeout(() => { el.style.outline = ''; }, 1600); }
+// ── One ad first, checked, then the rest; the WhatsApp number by hand (2026-12-01) ──
+// The first ad Aether's batch put on Facebook was wrong in two places the API can neither set nor read: the form the app had
+// made opened the Page's primary WhatsApp number, and the ad's Identity carried that number too. The owner's ruling: the
+// app always makes ONE ad first; he checks it in Ads Manager, fixes what is wrong there and ticks it here (the form he put
+// on it becomes the campaign's); the app makes the rest; then he sets the WhatsApp number on every ad by hand and ticks
+// that. Both ticks are his. Nothing here writes to Meta.
+function firstAdBlock(D, rec, P, url){
+  const U = D.upload, F = U?.first; if (!F || U.total < 2) return '';
+  const W = U.whatsapp || {}, n = W.number ? esc(W.number) : 'the gym’s own number', busy = PB.busy || (STATE.run && !STATE.run.done);
+  const adUrl = rec?.account ? `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${encodeURIComponent((rec.account||'').replace(/^act_/,''))}&selected_ad_ids=${encodeURIComponent(F.ad_id)}` : url;
+  if (F.checked) return U.complete ? '' : `<div class="hint" id="pbFirstDone" style="margin-top:10px">First ad checked ✓${F.by_hand?' · what you changed on it in Ads Manager is kept':''}. Press <b>Continue creating on Facebook…</b> for the other ${U.left}. <a href="#" onclick="pbFirstCheck(false);return false">take the tick back</a></div>`;
+  if (U.complete) return '';
+  return `<div class="msg warn" id="pbFirst" style="margin-top:10px"><b>Check the first ad in Ads Manager before the other ${U.left} are made.</b> It is on Facebook, paused: <b>${esc(F.folder)}</b>.
+    <ul style="margin:6px 0 8px 18px;line-height:1.55">
+      <li><b>The campaign and the ad set:</b> the names, the budget, the place and its radius, the ages, the audience.</li>
+      <li><b>The ad:</b> the picture, the words, the button, the Page and the Instagram account.</li>
+      <li><b>The form${W.needed?', and the number it opens':''}:</b> ${W.needed ? `open the form on the ad: <b>Chat on WhatsApp</b> must read <b>${n}</b>. A form the app made opens the Page’s primary number whatever was sent with it. If it is wrong, make the form in Ads Manager with the right number and put it on this ad there: when you tick below, the app takes the form from this ad and uses it for the rest.` : 'it is the form for this offer. If you put another form on this ad in Ads Manager, the app takes it from the ad when you tick below and uses it for the rest.'}</li>
+      ${W.needed ? `<li><b>Identity → WhatsApp phone number:</b> Facebook fills in the Page’s own number and the app cannot set it. Leave it for now: you set it on <b>every</b> ad once they are all uploaded, and this screen reminds you.</li>` : ''}
+    </ul>
+    <div class="hint" style="margin:0 0 8px">Anything on the campaign or the ad set you fix in Ads Manager is left as it is by the app. A change to the words or the picture is made on this screen, not there: it would not reach the other ads.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">${adUrl?`<a id="pbFirstOpen" href="${adUrl}" target="_blank" rel="noopener"><button type="button">Open it in Ads Manager ↗</button></a>`:''}<button class="primary" id="pbFirstOk" ${busy?'disabled':''} onclick="pbFirstCheck(true)">I checked it: it is right</button></div></div>`;
+}
+function waAdsBlock(D, rec, url){
+  const U = D.upload, W = U?.whatsapp; if (!W?.needed || !U.made) return '';
+  const n = W.number ? esc(W.number) : 'the gym’s own number', busy = PB.busy || (STATE.run && !STATE.run.done);
+  if (W.done) return `<div class="hint" id="pbWaOk" style="margin-top:10px">WhatsApp number set by hand on ${U.made===1?'the ad':`all ${U.made} ads`} ✓ <a href="#" onclick="pbWaCheck(false);return false">take the tick back</a></div>`;
+  if (!U.complete) return `<div class="hint" id="pbWaLater" style="margin-top:10px">Still to do by hand once every ad is uploaded: <b>Identity → WhatsApp phone number</b> on each ad (${n}). This screen reminds you.</div>`;
+  return `<div class="msg warn" id="pbWa" style="margin-top:10px"><b>By hand, before you switch the ads on: the WhatsApp number on ${U.made===1?'the ad':`all ${U.made} ads`}.</b>${W.stale?' <span id="pbWaStale">Ads were made or made again since you last ticked this: those carry the Page’s number again.</span>':''}
+    <div style="margin:6px 0 8px">In Ads Manager, on every ad of this campaign: <b>Edit → Identity → WhatsApp phone number → ${n}</b>, then Publish. Facebook fills in the Page’s own number and the app cannot set or see it. Try ticking all the ads and pressing Edit once: where Ads Manager offers the field for several ads together it is one change; otherwise it is one ad at a time.</div>
+    <div class="hint" style="margin:0 0 8px">An ad the app makes again later (new words, another form, a Stories image) is a new creative and loses the number: this reminder then comes back.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">${url?`<a href="${url}" target="_blank" rel="noopener"><button type="button">Open the campaign in Ads Manager ↗</button></a>`:''}<button class="primary" id="pbWaDone" ${busy?'disabled':''} onclick="pbWaCheck(true)">Done: every ad shows the right number</button></div></div>`;
+}
+async function pbFirstCheck(ok){
+  try { const r = await api(`/api/client/${PB.gym}/batch/${PB.id}/upload-check`, { method:'POST', body:{ first: !!ok } });
+    if (ok) { const k = r.taken || {}; toast(k.form ? `Ticked. The form on that ad is ${k.form.name ? '“'+k.form.name+'”' : k.form.id}: this campaign now uses it, and the rest are made with it.` : !k.read ? `Ticked. The ad could not be read back from Facebook (${k.why||'no answer'}): if you put another form on it, choose that form here too.` : k.creative ? 'Ticked. What you changed on the ad in Ads Manager is kept.' : 'Ticked. The ad is as the app made it.', k.read === false ? 'err' : 'ok'); }
+    PB.data = null; return render(); } catch(e){ toast(e.message, 'err'); }
+}
+async function pbWaCheck(ok){
+  try { await api(`/api/client/${PB.gym}/batch/${PB.id}/upload-check`, { method:'POST', body:{ whatsapp: !!ok } }); PB.data = null; return render(); } catch(e){ toast(e.message, 'err'); }
 }
 // ── Another lead form on the ads already on Facebook (2026-11-27) ───────────────
 // Aether's 49 running ads pointed at a form whose WhatsApp button opened the wrong number. A form cannot be edited, so a
@@ -4172,8 +4225,8 @@ function pbRoomBlock(){
     ${R.archive_removed ? `<label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px"><input type="checkbox" id="pbArchiveOut" data-n="${R.archive_removed}" style="margin-top:3px"><span>Archive the ${n(R.archive_removed)} you took out, to make room. <b>An archived ad can never be turned on again.</b> Only the ones that are paused on Facebook when the run starts are archived: one that is still switched on is never touched, so pause it first (Review Data → Pause on Meta, or Ads Manager).</span></label>
     <div class="hint" style="margin:6px 0 0">Without the tick, or if too few of them are paused, nothing is uploaded and the run stops with the reason.</div>` : ''}</div>`;
 }
-function pbCreateGo(){
-  const P = PB.data.plan, v = $('#pbFirst').value.trim(), first = v ? parseInt(v, 10) : null, box = $('#pbArchive'), archive = box && box.checked ? Number(box.dataset.n) : 0, box2 = $('#pbArchiveOut'), archiveOut = box2 && box2.checked ? Number(box2.dataset.n) : 0; bClose();
+function pbCreateGo(one){
+  const P = PB.data.plan, v = one ? '1' : ($('#pbFirst')?.value || '').trim(), first = v ? parseInt(v, 10) : null, box = $('#pbArchive'), archive = box && box.checked ? Number(box.dataset.n) : 0, box2 = $('#pbArchiveOut'), archiveOut = box2 && box2.checked ? Number(box2.dataset.n) : 0; bClose();
   if (v && !(Number.isInteger(first) && first >= 1)) { toast('"Only the first" is a whole number of ads.', 'err'); return; }
   run({kind:'batch-publish', gym:PB.gym, batch:PB.id, confirm:{ ads:P.counts.ads, adsets:P.counts.adsets, per_day:P.budget.per_day_total, ...(first ? { first } : {}), ...(archive ? { archive } : {}), ...(archiveOut ? { archive_removed: archiveOut } : {}) }}, async()=>{ PB.data = null; if (STATE.tab==='publish' && STATE.batch===PB.id) viewPublish($('#view')); });
   paintPublish($('#view'));
@@ -5001,7 +5054,7 @@ function paintLeadForms(v){
   v.innerHTML = `<h1>Lead forms</h1><p class="sub">The instant forms on ${esc(D.page_name||'the gym\'s Page')}. Pick one as the <b>template</b>: a new form for a new offer is that form with the offer and the district swapped, and nothing else rewritten — Meta does not let a form be edited once made, only archived, so the version number stays in the name. The <b>default</b> form is the one every campaign made here points to unless its Publish Ads screen picks another.</p>
   ${D.reason?`<div class="msg warn">${esc(D.reason)}</div>`:''}
   <div class="card" id="lfWaCard"><h3 style="margin:0 0 4px">WhatsApp number for this gym's forms</h3>
-    <p class="hint" style="margin:0 0 8px">Where a form ends on a <b>Chat on WhatsApp</b> button, this is the number it must open. The app sends it with every such form it makes, and refuses a form whose thank-you text names another number. Without one Meta picks a number by itself. Meta never shows which number a button really opens, so a form made here stays “not checked” until you have looked at it in Ads Manager.</p>
+    <p class="hint" style="margin:0 0 8px">Where a form ends on a <b>Chat on WhatsApp</b> button, this is the number it must open. <b>A form the app makes opens the Page’s primary WhatsApp number, whatever number is sent with it</b> (seen on Aether, 1 Dec 2026): where that is not this number, make the form in Ads Manager — duplicate one and pick the number under Chat on WhatsApp — and choose it on Publish Ads. The app still refuses a form whose thank-you text names another number, and a form made here stays “not checked” until you have looked at it in Ads Manager.</p>
     <div class="row" style="gap:8px"><input id="lfWa" value="${esc(D.whatsapp||'')}" placeholder="+65 8000 1234" style="max-width:220px"><button class="primary" id="lfWaSave" onclick="lfWaSave()">Save</button>${D.whatsapp?`<span class="pill on" id="lfWaSet">${esc(D.whatsapp)}</span>`:'<span class="pill warn" id="lfWaSet">none set</span>'}</div></div>
   <div class="card"><div class="row"><h3 style="margin:0">Forms on the Page · ${(D.forms||[]).length}</h3><div class="spacer"></div><button class="sm" onclick="viewLeadForms($('#view'))">Reload</button><button class="sm primary" onclick="lfNew()" ${t?'':'disabled'} title="${t?'':'choose a template first'}">New form from the template…</button></div>
     ${(D.forms||[]).length?`<table class="tbl" style="margin-top:10px"><thead><tr><th>Form</th><th>Created</th><th>Questions</th><th>Leads</th><th>Status</th><th></th></tr></thead><tbody>${D.forms.map(row).join('')}</tbody></table>`:'<p class="hint">No forms yet on this Page.</p>'}</div>
@@ -5020,7 +5073,7 @@ function paintLeadForms(v){
 function waMark(f){
   const w = f?.whatsapp_state; if (!w?.whatsapp || !w.made_here) return '';
   if (w.checked?.number) return ` <span class="pill on" data-wa="ok" title="You looked at this form in Ads Manager">WhatsApp ${esc(w.checked.number)} · checked</span>`;
-  return ` <span class="pill warn" data-wa="${w.sent?'sent':'unknown'}" title="Meta does not show which number a WhatsApp button opens">${w.sent?`WhatsApp ${esc(w.sent)} sent · not checked`:'WhatsApp number chosen by Meta · not checked'}</span> <button class="sm" type="button" data-wa-check="${esc(f.id)}" onclick="event.preventDefault();event.stopPropagation();waCheck('${esc(f.id)}')">I checked it…</button>`;
+  return ` <span class="pill warn" data-wa="${w.sent?'sent':'unknown'}" title="A form made through the API opens the Page's primary WhatsApp number, whatever number is sent with it">opens the Page’s primary WhatsApp number · not checked</span> <button class="sm" type="button" data-wa-check="${esc(f.id)}" onclick="event.preventDefault();event.stopPropagation();waCheck('${esc(f.id)}')">I checked it…</button>`;
 }
 function waCheck(id){
   const D = LF.data, f = (D?.forms||[]).find(x=>x.id===id), gym = D?.whatsapp || '';
@@ -5373,8 +5426,13 @@ function partsPublish(){
       ? `Leads from these ads go to the form "${PB.data.lead_form_name || P.lead_form_id}". Check it is the right form for this offer — or pick another, or make a new one — and confirm it.`
       : "These ads have no lead form yet. Pick one of the Page's forms, or make a new one for this offer.", label:'Choose the lead form…', go:()=>pbFormChoose() }),
     ...(D.form_swap?.ads ? [part(PUB_PARTS[4], false, { text:`${plur(D.form_swap.ads,'ad')} on Facebook still use${D.form_swap.ads===1?'s':''} another form than this campaign's. Change it where the ads are: each keeps its id, its results and whether it is on.${D.form_swap.changed?' One is changed already: look at it in Ads Manager, then change the rest.':' Try one ad first.'}`, label: D.form_swap.changed ? `Change it on the other ${D.form_swap.ads}…` : 'Change it on one ad first…', go:()=>pbSwapAsk(!D.form_swap.changed) })] : [
-    part(PUB_PARTS[4], !!rec?.done, { text: made ? `${made} of ${plur(P.counts.ads,'ad')} ${made===1?'is':'are'} on Facebook. Continue: nothing is made twice.` : `This makes 1 campaign, ${plur(P.counts.adsets,'ad set')} and ${plur(P.counts.ads,'ad')} in the gym's ad account, every one paused.${toCheck?` ${plur(toCheck,'thing')} to check first ${toCheck===1?'is':'are'} listed above the button.`:''} You confirm first.`, label: made ? 'Continue creating…' : 'Create on Facebook, paused…', go:()=>pbCreateConfirm() })]),
-    part(PUB_PARTS[5], live > 0, { text:'Everything was made paused. Look it over in Ads Manager and switch the campaign on there when you are ready: this app never switches an ad on. Then press Pull results from Meta below and this ticks.', ...(url ? { label:'Open Ads Manager ↗', go:()=>window.open(url, '_blank', 'noopener') } : {}) }),
+    part(PUB_PARTS[4], !!rec?.done, (()=>{ const U = D.upload || {}, F = U.first;
+      if (!made) return { text: U.one_first ? `One ad first, always: this makes the campaign, one ad set and ONE ad in the gym's ad account, paused, and stops. You check it in Ads Manager, then the app makes the other ${P.counts.ads-1}.${toCheck?` ${plur(toCheck,'thing')} to check first ${toCheck===1?'is':'are'} listed above the button.`:''} You confirm first.` : `This makes 1 campaign, ${plur(P.counts.adsets,'ad set')} and ${plur(P.counts.ads,'ad')} in the gym's ad account, every one paused.${toCheck?` ${plur(toCheck,'thing')} to check first ${toCheck===1?'is':'are'} listed above the button.`:''} You confirm first.`, label: U.one_first ? 'Create the first ad, paused…' : 'Create on Facebook, paused…', go:()=>pbCreateConfirm() };
+      if (F && !F.checked && U.left > 0 && U.total > 1) return { text:`The first ad is on Facebook, paused. Open it in Ads Manager and check the campaign, the ad set, the ad and its form${U.whatsapp?.needed?' (the WhatsApp number it opens)':''}; fix there what is wrong. Then tick it: the app makes the other ${U.left} the same way.`, label:'Show what to check ↓', go:()=>pbJumpTo('#pbFirst') };
+      return { text:`${made} of ${plur(P.counts.ads,'ad')} ${made===1?'is':'are'} on Facebook${F?.checked?', the first one checked':''}. Continue: nothing is made twice.`, label:'Continue creating…', go:()=>pbCreateConfirm() }; })())]),
+    ...(()=>{ const W = D.upload?.whatsapp;
+      if (W?.needed && !W.done && rec?.done) return [part(PUB_PARTS[5], false, { text:`One thing by hand first: set Identity → WhatsApp phone number${W.number?` to ${W.number}`:''} on ${W.ads===1?'the ad':`all ${W.ads} ads`} in Ads Manager (Facebook fills in the Page's own number and the app cannot set it), then tick it. After that, switch the campaign on there: this app never switches an ad on.`, label:'Show the WhatsApp step ↓', go:()=>pbJumpTo('#pbWa') })];
+      return [part(PUB_PARTS[5], live > 0, { text:'Everything was made paused. Look it over in Ads Manager and switch the campaign on there when you are ready: this app never switches an ad on. Then press Pull results from Meta below and this ticks.', ...(url ? { label:'Open Ads Manager ↗', go:()=>window.open(url, '_blank', 'noopener') } : {}) })]; })(),
   ], after: { text:`${plur(live,'ad')} ${live===1?'is':'are'} live. Come back in a few days to read what they did: the cycle starts again there.`, label:'Review Data →', go:()=>go('results') } };
 }
 // ── Setting up a gym: the same strip, the same indicator, the same one button (2026-11-11) ──

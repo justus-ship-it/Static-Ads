@@ -1067,6 +1067,8 @@ function fakeGraph() {
     if (!u.pathname.startsWith("/img/") && tok !== META_TOKEN && tok !== "PAGE-TOKEN") { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "Invalid OAuth access token", code: 190 } })); }
     if (req.method === "POST" && path === "act_111000000001/adimages") return ok({ images: { [u.searchParams.get("name")]: { hash: "hash" + (++n) } } });
     if (req.method === "POST" && ["act_111000000001/campaigns", "act_111000000001/adsets", "act_111000000001/adcreatives", "act_111000000001/ads"].includes(path)) { const id = path.split("/")[1].slice(0, 2) + (++n); made[path.split("/")[1]] = id; return ok({ id }); }
+    if (req.method === "GET" && made.live?.[path]) return ok({ id: path, creative: made.live[path] });   // an ad as the owner left it in Ads Manager (U81)
+    if (req.method === "GET" && made.forms?.[path]) return ok(made.forms[path]);
     if (req.method === "POST" && /^(ca|ad)\d+$/.test(path)) return ok({ success: true }); // an update in place (a changed name, budget or targeting)
     if (/^ca\d+$/.test(path)) return ok({ id: path, name: "Test campaign", status: "PAUSED", effective_status: "PAUSED" });
     if (/^ca\d+\/adsets$/.test(path)) return ok({ data: [{ id: made.adsets, name: "set", status: "PAUSED", effective_status: "PAUSED", daily_budget: "5000" }] });
@@ -5024,8 +5026,7 @@ test("U77 another lead form on the ads already on Facebook, from the panel (2026
     const view = async () => (await call(`/api/client/${GYM}/batch/${BRIEF.batch_id}/publish`)).json();
     let v = await view(); const plan = v.plan, oldForm = plan.lead_form_id, n = plan.counts.ads;
     assert.equal(v.form_swap, null, "not on Facebook yet: nothing to change");
-    const made = await runAndWait({ kind: "batch-publish", gym: GYM, batch: BRIEF.batch_id, confirm: { ads: n, adsets: plan.counts.adsets, per_day: plan.budget.per_day_total } });
-    assert.equal(made.code, 0, made.lines.join("\n"));
+    for (const run of [1, 2]) { const made = await runAndWait({ kind: "batch-publish", gym: GYM, batch: BRIEF.batch_id, confirm: { ads: n, adsets: plan.counts.adsets, per_day: plan.budget.per_day_total } }); assert.equal(made.code, 0, made.lines.join("\n")); }   // one ad first, then the rest
     const ids = Object.fromEntries(Object.entries(JSON.parse(readFileSync(join(out, "publish.json"), "utf-8")).ads).map(([f, a]) => [f, a.id]));
     v = await view(); assert.deepEqual([v.form_swap.ads, v.form_swap.same, v.form_swap.changed], [0, n, 0]);
     // The campaign's form is changed (Choose the lead form → Use this form).
@@ -5104,7 +5105,7 @@ test("U78 the number behind a form's WhatsApp button, through the panel (2026-11
     await call(`/api/client/${GYM}/batch/${BRIEF.batch_id}/publish`, { method: "PUT", body: { destination: { lead_form_id: made.id, form_confirmed: made.id } } });
     const view = async () => (await call(`/api/client/${GYM}/batch/${BRIEF.batch_id}/publish`)).json(), wa = (v) => v.readiness.checks.filter((c) => /WhatsApp/.test(c.text));
     let v = await view();
-    assert.deepEqual([v.form_whatsapp, v.whatsapp, wa(v).map((c) => [c.ok, /was set to \+6580001234 through the API/.test(c.text)])], [{ whatsapp: true, made_here: true, sent: "+6580001234", checked: null }, "+65 8000 1234", [[false, true]]]);
+    assert.deepEqual([v.form_whatsapp, v.whatsapp, wa(v).map((c) => [c.ok, /a form made through the API opens the Page's PRIMARY WhatsApp number whatever number is sent with it \(\+6580001234 was sent\)/.test(c.text)])], [{ whatsapp: true, made_here: true, sent: "+6580001234", checked: null }, "+65 8000 1234", [[false, true]]]);
     // The tick: never for another number, never for a form the app did not make.
     [st, r] = await P("whatsapp-checked", { id: made.id, number: "+65 8000 5678" }); assert.equal(st, 400); assert.match(r.error, /the form shows \+6580005678, and this gym's WhatsApp number for lead forms is \+6580001234: it opens the wrong chat/);
     [st, r] = await P("whatsapp-checked", { id: "400100000001", number: "+65 8000 1234" }); assert.equal(st, 400); assert.match(r.error, /only a form this app made is ticked here/);
@@ -5115,8 +5116,8 @@ test("U78 the number behind a form's WhatsApp button, through the panel (2026-11
     const go = async (hash, ready) => { const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u78${Math.random()}#/${GYM}/${hash}` }, sessionId); await loaded; await until(ready); };
     await go("leadforms", "!!document.querySelector('#lfWaCard')");
     assert.deepEqual(await ev("[document.querySelector('#lfWa').value, document.querySelector('#lfWaSet').textContent]"), ["+65 8000 1234", "+65 8000 1234"]);
-    assert.match(await ev("waMark({ id: '1', whatsapp_state: { whatsapp: true, made_here: true, sent: '+6580001234', checked: null } })"), /WhatsApp \+6580001234 sent · not checked.*I checked it…/s);
-    assert.match(await ev("waMark({ id: '1', whatsapp_state: { whatsapp: true, made_here: true, sent: null, checked: null } })"), /WhatsApp number chosen by Meta · not checked/);
+    assert.match(await ev("waMark({ id: '1', whatsapp_state: { whatsapp: true, made_here: true, sent: '+6580001234', checked: null } })"), /opens the Page.s primary WhatsApp number · not checked.*I checked it…/s);
+    assert.match(await ev("waMark({ id: '1', whatsapp_state: { whatsapp: true, made_here: true, sent: null, checked: null } })"), /opens the Page.s primary WhatsApp number · not checked/);
     assert.equal(await ev("waMark({ id: '1', whatsapp_state: { whatsapp: true, made_here: false, sent: null, checked: null } }) + waMark({ id: '2', whatsapp_state: { whatsapp: false, made_here: true } })"), "", "a form made in Ads Manager, or with another button, carries no mark");
     await go(`publish/${BRIEF.batch_id}`, "!!PB.data && !!document.querySelector('#pbWa')");
     assert.equal(await ev("document.querySelector('#pbWa').textContent"), "WhatsApp number not checked");
@@ -5270,4 +5271,93 @@ test("U80 \"Make this a rule\" for an edit to ad copy (2026-11-28): saving an ed
     if (scriptsWas == null) rmSync(scriptsFile, { force: true }); else writeFileSync(scriptsFile, scriptsWas);
     if (wordsWas == null) rmSync(wordsFile, { force: true }); else writeFileSync(wordsFile, wordsWas);
   }
+});
+
+test("U81 one ad first, checked, then the rest; the WhatsApp number by hand (2026-12-01): a campaign of several ads with nothing on Facebook makes ONE ad whatever is asked, and the confirmation has that one button; the screen then lists what to check in Ads Manager and waits for the owner's tick, which reads the ad back and takes the form he put on it for the rest; the rest are made with it, the first ad left as it is; then the WhatsApp number on every ad is his to set and tick, and an ad made again asks again", async () => {
+  const g = join(brands, GYM), out = join(g, "outputs", BRIEF.batch_id), sfile = join(out, "publish-settings.json"), pfile = join(g, "gym-profile.json"), lfile = join(g, "lead-forms.json");
+  await linkTestGym();
+  const savedProfile = readFileSync(pfile, "utf-8"), savedForms = existsSync(lfile) ? readFileSync(lfile, "utf-8") : null;
+  rmSync(join(out, "publish.json"), { force: true }); rmSync(sfile, { force: true }); rmSync(join(out, "results.json"), { force: true });
+  { const p = JSON.parse(savedProfile); p.meta_assets.lead_form_whatsapp = "+65 8000 1234"; writeFileSync(pfile, JSON.stringify(p, null, 2)); }
+  const graph = await fakeGraph();
+  const main = panel;
+  panel = await startPanel({ META_ACCESS_TOKEN: META_TOKEN, META_APP_ID: "1234567890", META_APP_SECRET: "app-secret", META_GRAPH_URL: graph.url });
+  try {
+    const view = async () => (await call(`/api/client/${GYM}/batch/${BRIEF.batch_id}/publish`)).json();
+    const check = async (body) => { const r = await call(`/api/client/${GYM}/batch/${BRIEF.batch_id}/upload-check`, { method: "POST", body }); return [r.status, await r.json()]; };
+    let v = await view(); const plan = v.plan, n = plan.counts.ads, first = plan.ads[0], oldForm = plan.lead_form_id;
+    assert.equal(plan.ready, true, plan.problems.join("; ")); assert.ok(n > 2);
+    assert.deepEqual([v.upload.one_first, v.upload.first, v.upload.made, v.upload.left, v.upload.whatsapp.needed, v.upload.whatsapp.number, v.upload.whatsapp.done], [true, null, 0, n, true, "+65 8000 1234", false]);
+    let [st, r] = await check({ first: true }); assert.equal(st, 409); assert.match(r.error, /nothing of this campaign is on Facebook yet/);
+    [st, r] = await check({}); assert.equal(st, 400);
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text); return result.value; };
+    const until = async (expression, what, ms = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expression)) return; await new Promise((x) => setTimeout(x, 120)); } throw new Error("timed out: " + (what || expression)); };
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u81#/${GYM}/publish/${BRIEF.batch_id}` }, sessionId); await loaded;
+    await until("typeof PB !== 'undefined' && !!PB.data && PB.id === '" + BRIEF.batch_id + "' && !!document.querySelector('#bModal')", "the Publish screen");
+    assert.match(await ev("JSON.stringify(partsPublish().parts[4])"), /One ad first, always.*Create the first ad, paused…/);
+    // The confirmation: one ad, one button, nothing to type.
+    await ev("pbCreateConfirm(); true");
+    const said = await ev("document.querySelector('#pbTestOne')?.textContent || ''");
+    assert.match(said, /^One ad first, always\. This makes ONE ad /); assert.ok(said.includes(first.folder), said); assert.match(said, new RegExp(`makes the other ${n - 1}`));
+    assert.deepEqual(await ev("[document.querySelector('.modal h2').textContent, document.querySelector('#pbCreateOne').textContent, !!document.querySelector('#pbCreateAll'), !!document.querySelector('#pbFirst'), [...document.querySelectorAll('.modal button')].length]"),
+      ["Create the first ad on Facebook?", "Create the first ad, paused", false, false, 2]);
+    await ev("bClose(); true");
+    // The server holds the rule: a run asked for every ad makes one.
+    const before = graph.calls.length;
+    const one = await runAndWait({ kind: "batch-publish", gym: GYM, batch: BRIEF.batch_id, confirm: { ads: n, adsets: plan.counts.adsets, per_day: plan.budget.per_day_total } });
+    assert.equal(one.code, 0, one.lines.join("\n")); assert.match(one.lines[0], /--create --first 1$/);
+    let rec = JSON.parse(readFileSync(join(out, "publish.json"), "utf-8"));
+    assert.deepEqual([!!rec.campaign?.id, Object.keys(rec.adsets), Object.keys(rec.ads), rec.done], [true, [first.adset], [first.folder], null], "one campaign, one ad set, one ad");
+    assert.deepEqual(graph.calls.slice(before).filter((c) => /campaigns$|adsets$|adcreatives$|^act_111000000001\/ads$/.test(c)), ["act_111000000001/campaigns", "act_111000000001/adsets", "act_111000000001/adcreatives", "act_111000000001/ads"]);
+    const adId = rec.ads[first.folder].id, madeCreative = rec.ads[first.folder].creative_id;
+    // The screen: what to check, and the tick it waits for.
+    await ev("PB.data = null; render(); true"); await until("!!document.querySelector('#pbFirst')", "the first-ad check");
+    const card = await ev("document.querySelector('#pbFirst').innerText");
+    assert.match(card, new RegExp(`Check the first ad in Ads Manager before the other ${n - 1} are made`)); assert.ok(card.includes(first.folder));
+    assert.match(card, /Chat on WhatsApp must read \+65 8000 1234/); assert.match(card, /A form the app made opens the Page.s primary number/); assert.match(card, /Identity → WhatsApp phone number: Facebook fills in the Page.s own number and the app cannot set it/);
+    assert.match(await ev("document.querySelector('#pbFirstOpen').href"), new RegExp(`selected_ad_ids=${adId}`));
+    assert.match(await ev("JSON.stringify(partsPublish().parts[4])"), /The first ad is on Facebook, paused.*Show what to check ↓/);
+    assert.match(await ev("document.querySelector('#pbWaLater')?.textContent || ''"), /Still to do by hand once every ad is uploaded/);
+    await ev("pbCreateConfirm(); true");   // going on without the tick is said, never blocked
+    assert.match(await ev("document.querySelector('#pbCreateUnchecked')?.textContent || ''"), /The first ad is not ticked as checked yet/);
+    assert.match(await ev("document.querySelector('#pbCreateWa')?.textContent || ''"), /After this run, by hand: Identity → WhatsApp phone number on every ad \(\+65 8000 1234\)/);
+    await ev("bClose(); true");
+    // He fixed the ad in Ads Manager: a creative of his own, pointing at a form he made there. The tick reads the ad back
+    // (no write to Meta) and the campaign takes that form.
+    graph.made.live = { [adId]: { id: "handcr1", object_story_spec: { page_id: "770000000007" }, asset_feed_spec: { call_to_actions: [{ type: "SIGN_UP", value: { lead_gen_form_id: "400100000077" } }] } } };
+    graph.made.forms = { "400100000077": { id: "400100000077", name: "V2 by hand - Six Week Reset", status: "ACTIVE", thank_you_page: { button_type: "WHATSAPP" } } };
+    const writes = () => graph.calls.filter((c) => /adcreatives$|\/ads$|adsets$|campaigns$|adimages$|\/copies$/.test(c)).length, w0 = writes();
+    await ev("document.querySelector('#pbFirstOk').click(); true");
+    await until("!!document.querySelector('#pbFirstDone')", "the tick");
+    assert.equal(writes(), w0, "the tick writes nothing to Meta");
+    const s = JSON.parse(readFileSync(sfile, "utf-8")); rec = JSON.parse(readFileSync(join(out, "publish.json"), "utf-8"));
+    assert.deepEqual([s.checked.first_ad, s.destination.lead_form_id, s.destination.form_confirmed], [adId, "400100000077", "400100000077"], "his form, taken from the ad, confirmed");
+    assert.deepEqual([rec.ads[first.folder].creative_id, rec.ads[first.folder].by_hand.creative_was, rec.ads[first.folder].by_hand.form_was, rec.ads[first.folder].facts.form_id, rec.ads[first.folder].id], ["handcr1", madeCreative, oldForm, "400100000077", adId]);
+    v = await view();
+    assert.deepEqual([v.plan.lead_form_id, v.lead_form_name, v.upload.first.checked, v.upload.left, v.form_swap.ads, v.form_swap.same], ["400100000077", "V2 by hand - Six Week Reset", true, n - 1, 0, 1], "the first ad is as the plan has it: nothing to change on it");
+    assert.match(await ev("document.querySelector('#pbFirstDone').textContent"), /First ad checked ✓ · what you changed on it in Ads Manager is kept/);
+    // The rest: one button, for the others; the first ad is reused, not made again.
+    await ev("pbCreateConfirm(); true");
+    assert.deepEqual(await ev("[!!document.querySelector('#pbTestOne'), !!document.querySelector('#pbCreateUnchecked'), document.querySelector('#pbCreateAll').textContent]"), [false, false, `Yes, create the other ${n - 1} paused`]);
+    const mid = graph.calls.length;
+    await ev("document.querySelector('#pbCreateAll').click(); true");
+    await until("!document.querySelector('.modal') && /On Facebook\\s*complete/.test(document.querySelector('#view')?.textContent||'')", "the rest to be made", 120000);
+    rec = JSON.parse(readFileSync(join(out, "publish.json"), "utf-8"));
+    assert.deepEqual([Object.keys(rec.ads).length, rec.done != null, rec.runs.at(-1).reused.ads, rec.superseded.length, rec.ads[first.folder].creative_id, graph.calls.slice(mid).filter((c) => c.endsWith("/campaigns")).length], [n, true, 1, 0, "handcr1", 0]);
+    assert.ok(Object.values(rec.ads).every((a) => a.facts.form_id === "400100000077"), "every ad points at his form");
+    // The WhatsApp number on every ad: his to set by hand and to tick; an ad made again asks again.
+    await until("!!document.querySelector('#pbWa')", "the WhatsApp step");
+    const wa = await ev("document.querySelector('#pbWa').innerText");
+    assert.match(wa, new RegExp(`By hand, before you switch the ads on: the WhatsApp number on all ${n} ads`)); assert.match(wa, /Edit → Identity → WhatsApp phone number → \+65 8000 1234/);
+    assert.match(await ev("JSON.stringify(partsPublish().parts[5])"), /One thing by hand first: set Identity → WhatsApp phone number to \+65 8000 1234.*Show the WhatsApp step ↓/);
+    await ev("document.querySelector('#pbWaDone').click(); true");
+    await until("!!document.querySelector('#pbWaOk')", "the WhatsApp tick");
+    v = await view(); assert.deepEqual([v.upload.whatsapp.done, v.upload.whatsapp.stale, JSON.parse(readFileSync(sfile, "utf-8")).checked.whatsapp], [true, false, v.upload.whatsapp.sig]);
+    assert.doesNotMatch(await ev("JSON.stringify(partsPublish().parts[5])"), /One thing by hand first/);
+    const other = Object.keys(rec.ads).find((f) => f !== first.folder); rec.ads[other].creative_id = "remade9"; writeFileSync(join(out, "publish.json"), JSON.stringify(rec, null, 2));
+    v = await view(); assert.deepEqual([v.upload.whatsapp.done, v.upload.whatsapp.stale], [false, true], "a new creative lost the number: asked again");
+    [st, r] = await check({ whatsapp: false }); assert.equal(st, 200); [st, r] = await check({ first: false }); assert.equal(st, 200);
+    assert.deepEqual(JSON.parse(readFileSync(sfile, "utf-8")).checked, {});
+  } finally { await panel.stop(); panel = main; graph.server.close(); rmSync(join(out, "publish.json"), { force: true }); rmSync(sfile, { force: true }); writeFileSync(pfile, savedProfile); if (savedForms != null) writeFileSync(lfile, savedForms); else rmSync(lfile, { force: true }); }
 });

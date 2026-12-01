@@ -765,6 +765,54 @@ function filledSpec(ad, hashes, videoId = null) {
   return spec;
 }
 
+// ── One ad first, checked by the owner, then the rest; the WhatsApp number by hand (2026-12-01) ──────────────────────
+// Aether's first test ad went up right by the app's lights and wrong in Ads Manager: the form the app had made opened
+// the Page's primary WhatsApp number whatever number was sent with it, and the ad's Identity → WhatsApp phone number
+// was the Page's too. Neither can be set or read through the API (tried: the form's business_phone_number, the ad
+// set's promoted_object.whatsapp_phone_number, Meta's own copy of a hand-fixed ad given another creative — the
+// Identity number is lost with the creative). The owner's ruling: ALWAYS one ad first; he checks it in Ads Manager and
+// fixes what is wrong; the app makes the rest; he then sets the WhatsApp number on every ad by hand. These are the
+// facts the screen's steps are built from, from the files alone.
+/** The first ad this app put on Meta for a campaign (the one to check before the rest), or null. */
+export function firstAdOf(record) {
+  const ads = Object.entries(record?.ads || {}).filter(([, a]) => a?.id && !a.archived).sort((a, b) => String(a[1].at || "").localeCompare(String(b[1].at || "")));
+  return ads.length ? { folder: ads[0][0], ad_id: String(ads[0][1].id), creative_id: ads[0][1].creative_id || null, adset: ads[0][1].adset || null } : null;
+}
+/** The ads on Meta as the app last made them: changes when an ad is added or given another creative (a hand-set WhatsApp number is lost with the creative). */
+export const adsSignature = (record) => sha16(Object.entries(record?.ads || {}).filter(([, a]) => a?.id && !a.archived).map(([f, a]) => `${f}:${a.creative_id || ""}`).sort().join("|"));
+/**
+ * Where a campaign stands on the owner's two checks. `first`: a campaign of more than one ad starts with ONE (`one_first`);
+ * once it is on Meta it waits for his tick (`settings.checked.first_ad` = that ad's id). `whatsapp`: where the gym's lead
+ * forms end on WhatsApp, every ad's Identity → WhatsApp phone number is set by hand once all are uploaded; his tick is kept
+ * with the ads' signature, so an ad made or remade later asks again.
+ */
+export function uploadChecks(plan, record, settings, { whatsapp = null, formWhatsapp = false } = {}) {
+  const made = Object.values(record?.ads || {}).filter((a) => a?.id && !a.archived).length, total = plan?.counts?.ads || 0, first = firstAdOf(record), sig = adsSignature(record), c = settings?.checked || {};
+  const left = (plan?.ads || []).filter((a) => !record?.ads?.[a.folder]?.id).length, needed = !!whatsapp || !!formWhatsapp;
+  return {
+    one_first: !made && total > 1,
+    first: first ? { ...first, checked: String(c.first_ad || "") === first.ad_id, by_hand: record.ads[first.folder].by_hand || null } : null,
+    made, total, left, complete: !!record?.done,
+    whatsapp: { needed, number: whatsapp || null, ads: made, sig, done: needed && made > 0 && c.whatsapp === sig, stale: needed && !!c.whatsapp && c.whatsapp !== sig },
+  };
+}
+/**
+ * The first ad as the owner left it in Ads Manager, taken onto the record with no write to Meta: `live` is what Meta holds
+ * now ({ creative_id, form_id }). A creative made by hand is the ad's creative from now on; when it points at another form,
+ * that form is the one the rest of the campaign must use — the caller sets it on the campaign's settings and passes the
+ * plan's ad as rebuilt with it, so the next create finds this ad as the plan has it and makes only the others.
+ */
+export function adoptHandFix(record, folder, live, planAd) {
+  const had = record?.ads?.[folder]; if (!had?.id || !live?.creative_id) return { changed: false };
+  const formWas = had.facts?.form_id ? String(had.facts.form_id) : null, form = live.form_id ? String(live.form_id) : null;
+  const creative = String(live.creative_id) !== String(had.creative_id || ""), formChanged = !!form && form !== formWas;
+  if (!creative && !formChanged) return { changed: false, form };
+  had.by_hand = { at: new Date().toISOString(), creative_was: had.creative_id || null, ...(formChanged ? { form_was: formWas } : {}) };
+  had.creative_id = String(live.creative_id);
+  if (formChanged) { had.facts = { ...(had.facts || {}), form_id: form }; if (planAd?.creative) had.key = creativeKey(planAd.creative, had.hashes); }
+  return { changed: true, creative, form, form_changed: formChanged, form_was: formWas };
+}
+
 // ── Another lead form on ads already on Meta, in place (2026-11-27) ─────────────────────────────────────────────────
 // Aether's 49 running ads pointed at a form whose WhatsApp button opened the wrong number. A form cannot be edited, so
 // the owner made a new one — and a create would have answered a changed form the only way it knew: 49 NEW paused ads
@@ -864,8 +912,7 @@ export function publishReadiness(plan, { formName = null, formWhatsapp = null } 
     const w = formWhatsapp;
     if (w?.whatsapp && w.made_here) {
       if (w.checked?.number) check(true, `you checked the form's WhatsApp button in Ads Manager: ${w.checked.number}`, "destination");
-      else if (w.sent) check(false, `the form's WhatsApp button was set to ${w.sent} through the API, and Meta does not show which number it really opens: look at the form in Ads Manager (Forms library → the form → Chat on WhatsApp), then tick it on Choose the lead form`, "destination");
-      else check(false, "this form was made here before a WhatsApp number was sent with it: its button opens a number Meta chose, which may be the wrong one (Aether's was). Look at it in Ads Manager and tick it on Choose the lead form, or use a form whose number you know", "destination");
+      else check(false, `this form was made by the app, and a form made through the API opens the Page's PRIMARY WhatsApp number whatever number is sent with it${w.sent ? ` (${w.sent} was sent)` : ""}. If the primary number is not the one leads should reach, make the form in Ads Manager (duplicate this one and pick the number under Chat on WhatsApp) and choose it here; if it is, tick the form as checked on Choose the lead form`, "destination");
     }
   }
   for (const a of plan.adsets || []) {

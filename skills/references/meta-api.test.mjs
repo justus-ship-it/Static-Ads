@@ -1233,3 +1233,34 @@ test("M21 the ads the owner took out of a full ad set (2026-11-28, more ads for 
     assert.deepEqual([seen.map((c) => c[0]), r2.run.archived, saved.ads["103-c-bishan"].archived, saved.ads["103-c-bishan"].id], [["adimages", "adcreatives", "ads"], undefined, undefined, "ad8"]);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+test("M22 one ad first, the owner's two checks, and what he fixed by hand (2026-12-01): a campaign of several ads with nothing on Meta starts with one; the first ad made is the one to check and his tick is for that ad; the WhatsApp tick is kept with the ads' signature, so an ad made or given another creative asks again; a creative and a form he put on the first ad in Ads Manager are taken onto the record so the next create leaves that ad alone; the form check says what a form made through the API opens", async () => {
+  const { uploadChecks, firstAdOf, adsSignature, adoptHandFix, creativeKey, publishReadiness } = await import("./meta-publish.mjs");
+  const plan = { counts: { ads: 3 }, ads: [{ folder: "101-a" }, { folder: "102-b" }, { folder: "103-c" }] };
+  assert.deepEqual([uploadChecks(plan, null, {}).one_first, uploadChecks({ counts: { ads: 1 }, ads: [{ folder: "101-a" }] }, null, {}).one_first, firstAdOf(null), firstAdOf({ ads: {} })], [true, false, null, null]);
+  const rec = { ads: { "102-b": { id: "22", creative_id: "c22", adset: "X", at: "2026-12-01T09:00:00Z", hashes: { square: "h2", story: null }, facts: { form_id: "500" } }, "101-a": { id: "11", creative_id: "c11", adset: "X", at: "2026-12-01T08:00:00Z", hashes: { square: "h1", story: null }, facts: { form_id: "500" } }, "100-old": { id: "9", creative_id: "c9", at: "2026-11-01T08:00:00Z", archived: "2026-11-20" } }, done: null };
+  assert.deepEqual(firstAdOf(rec), { folder: "101-a", ad_id: "11", creative_id: "c11", adset: "X" }, "the earliest ad that is not archived");
+  let u = uploadChecks(plan, rec, {}, { whatsapp: "+6580001234" });
+  assert.deepEqual([u.one_first, u.first.checked, u.made, u.left, u.complete, u.whatsapp.needed, u.whatsapp.done, u.whatsapp.stale, u.whatsapp.ads], [false, false, 2, 1, false, true, false, false, 2]);
+  assert.deepEqual([uploadChecks(plan, rec, { checked: { first_ad: "22" } }).first.checked, uploadChecks(plan, rec, { checked: { first_ad: "11" } }).first.checked], [false, true], "the tick is for that ad");
+  const sig = adsSignature(rec);
+  assert.equal(uploadChecks(plan, rec, { checked: { whatsapp: sig } }, { whatsapp: "+6580001234" }).whatsapp.done, true);
+  assert.deepEqual([uploadChecks(plan, rec, { checked: { whatsapp: sig } }, {}).whatsapp.needed, uploadChecks(plan, rec, { checked: { whatsapp: sig } }, { formWhatsapp: true }).whatsapp.done], [false, true], "only where the gym's forms end on WhatsApp");
+  rec.ads["103-c"] = { id: "33", creative_id: "c33", at: "2026-12-01T10:00:00Z" };
+  u = uploadChecks(plan, rec, { checked: { whatsapp: sig } }, { whatsapp: "+6580001234" });
+  assert.deepEqual([u.whatsapp.done, u.whatsapp.stale, u.left], [false, true, 0], "an ad added since the tick");
+  const sig2 = adsSignature(rec); rec.ads["103-c"].creative_id = "c34";
+  assert.notEqual(adsSignature(rec), sig2, "an ad given another creative");
+  // What he fixed by hand on the first ad.
+  const planAd = { creative: { object_story_spec: { page_id: "1" }, asset_feed_spec: { bodies: [{ text: "a" }], titles: [{ text: "t" }], descriptions: [], call_to_actions: [{ value: { lead_gen_form_id: "777" } }] } } };
+  assert.deepEqual(adoptHandFix(rec, "101-a", { creative_id: "c11", form_id: "500" }, planAd), { changed: false, form: "500" }, "as the app made it");
+  let a = adoptHandFix(rec, "101-a", { creative_id: "hand1", form_id: "500" }, planAd);
+  assert.deepEqual([a.changed, a.creative, a.form_changed, rec.ads["101-a"].creative_id, rec.ads["101-a"].by_hand.creative_was, rec.ads["101-a"].key], [true, true, false, "hand1", "c11", undefined], "a creative of his own, the same form: the key is left");
+  a = adoptHandFix(rec, "101-a", { creative_id: "hand2", form_id: "777" }, planAd);
+  assert.deepEqual([a.form_changed, a.form_was, rec.ads["101-a"].creative_id, rec.ads["101-a"].facts.form_id, rec.ads["101-a"].key], [true, "500", "hand2", "777", creativeKey(planAd.creative, { square: "h1", story: null })], "another form: the record reads as the plan made with that form");
+  assert.deepEqual(adoptHandFix(rec, "nope", { creative_id: "x" }, planAd), { changed: false });
+  // The form check: a form made through the API opens the Page's primary number.
+  const lines = (w) => publishReadiness({ ready: true, problems: [], lead_form_id: "9", offer: "Six Week Reset", adsets: [], ads: [], copy: {} }, { formName: "Six Week Reset", formWhatsapp: w }).checks.filter((x) => /WhatsApp/.test(x.text));
+  assert.deepEqual(lines({ whatsapp: true, made_here: true, sent: "+6580001234", checked: null }).map((x) => [x.ok, /a form made through the API opens the Page's PRIMARY WhatsApp number whatever number is sent with it \(\+6580001234 was sent\)/.test(x.text), /make the form in Ads Manager/.test(x.text)]), [[false, true, true]]);
+  assert.deepEqual([lines({ whatsapp: true, made_here: true, sent: null, checked: { number: "+6580001234" } }).map((x) => x.ok), lines({ whatsapp: true, made_here: false })], [[true], []]);
+});

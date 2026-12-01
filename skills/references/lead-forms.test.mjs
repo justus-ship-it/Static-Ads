@@ -143,8 +143,8 @@ test("LF4 the number behind a WhatsApp button (2026-11-27, Aether: the app made 
     assert.deepEqual([whatsappOf(data, "7700"), whatsappOf(data, "7800"), whatsappOf(data, "0000")], [{ whatsapp: true, made_here: false, sent: null, checked: null }, { whatsapp: false, made_here: false }, { whatsapp: false, made_here: false }]);
     // The create's checks: open until he ticks it; a form made in Ads Manager is his already.
     const plan = { ready: true, problems: [], lead_form_id: made.id, offer: "6 Week Full Body Transformation", adsets: [], ads: [], copy: {} }, lines = (w) => publishReadiness(plan, { formName: "1127 6 Week Full Body Transformation", formWhatsapp: w }).checks.filter((x) => /WhatsApp/.test(x.text));
-    assert.deepEqual(lines(whatsappOf(data, made.id)).map((x) => [x.ok, /was set to \+6580001234 through the API, and Meta does not show which number it really opens/.test(x.text), x.where]), [[false, true, "destination"]]);
-    assert.deepEqual(lines(whatsappOf(data, "8000")).map((x) => [x.ok, /made here before a WhatsApp number was sent with it/.test(x.text)]), [[false, true]]);
+    assert.deepEqual(lines(whatsappOf(data, made.id)).map((x) => [x.ok, /a form made through the API opens the Page's PRIMARY WhatsApp number whatever number is sent with it \(\+6580001234 was sent\)/.test(x.text), x.where]), [[false, true, "destination"]]);
+    assert.deepEqual(lines(whatsappOf(data, "8000")).map((x) => [x.ok, /this form was made by the app, and a form made through the API opens the Page's PRIMARY WhatsApp number whatever number is sent with it\. If/.test(x.text)]), [[false, true]]);
     assert.deepEqual([lines(whatsappOf(data, "7700")), lines(null)], [[], []]);
     // His tick.
     assert.throws(() => markWhatsappChecked(dir, "7700", { number: "+6580001234" }), /only a form this app made is ticked here/);
