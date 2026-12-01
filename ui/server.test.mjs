@@ -5327,6 +5327,18 @@ test("U81 one ad first, checked, then the rest; the WhatsApp number by hand (202
     // (no write to Meta) and the campaign takes that form.
     graph.made.live = { [adId]: { id: "handcr1", object_story_spec: { page_id: "770000000007" }, asset_feed_spec: { call_to_actions: [{ type: "SIGN_UP", value: { lead_gen_form_id: "400100000077" } }] } } };
     graph.made.forms = { "400100000077": { id: "400100000077", name: "V2 by hand - Six Week Reset", status: "ACTIVE", thank_you_page: { button_type: "WHATSAPP" } } };
+    // He may instead CHOOSE that form here first: the ad already carries it on Facebook, so the record simply follows the ad — nothing is written to Meta, the ad is not made again and no form change is offered on it. (Then put back, to go the other way below.)
+    { const recFile = join(out, "publish.json"), recWas = readFileSync(recFile, "utf-8"), setWas = existsSync(sfile) ? readFileSync(sfile, "utf-8") : null, c0 = graph.calls.filter((c) => /adcreatives$|\/ads$/.test(c)).length;
+      let pr = await call(`/api/client/${GYM}/batch/${BRIEF.batch_id}/publish`, { method: "PUT", body: { ...(v.settings || {}), destination: { ...((v.settings || {}).destination || {}), lead_form_id: "400100000077" } } }); assert.equal(pr.status, 200);
+      const a2 = await view(), r2 = JSON.parse(readFileSync(recFile, "utf-8"));
+      assert.deepEqual([a2.upload.first.live.adopted, a2.upload.first.live.form_differs, a2.upload.first.live.changed, a2.form_swap.ads, r2.ads[first.folder].creative_id, r2.ads[first.folder].facts.form_id, r2.ads[first.folder].id, graph.calls.filter((c) => /adcreatives$|\/ads$/.test(c)).length], [true, false, false, 0, "handcr1", "400100000077", adId, c0]);
+      assert.equal((await view()).upload.first.live.adopted, false, "once the record follows, there is nothing more to take");
+      writeFileSync(recFile, recWas); if (setWas == null) rmSync(sfile, { force: true }); else writeFileSync(sfile, setWas); }
+    // The screen reads the ad back while it waits for the tick, and says what it found: another form than the campaign's.
+    v = await view(); assert.deepEqual([v.upload.first.live.creative_id, v.upload.first.live.form_id, v.upload.first.live.form_name, v.upload.first.live.form_differs, v.upload.first.live.changed, v.upload.first.live.adopted], ["handcr1", "400100000077", "V2 by hand - Six Week Reset", true, true, false]);
+    await ev("PB.data = null; render(); true"); await until("document.querySelector('#pbFirstLive')?.dataset.live === 'form'", "the changed form is said");
+    assert.match(await ev("document.querySelector('#pbFirstLive').textContent"), /You changed the form on this ad in Ads Manager\. On Facebook it now sends leads to “V2 by hand - Six Week Reset”; this campaign is still set to/);
+    assert.match(await ev("document.querySelector('#pbFirstOk').textContent"), new RegExp(`^I checked it: use its form for the other ${n - 1}$`));
     const writes = () => graph.calls.filter((c) => /adcreatives$|\/ads$|adsets$|campaigns$|adimages$|\/copies$/.test(c)).length, w0 = writes();
     await ev("document.querySelector('#pbFirstOk').click(); true");
     await until("!!document.querySelector('#pbFirstDone')", "the tick");

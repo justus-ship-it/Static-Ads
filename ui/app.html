@@ -4181,8 +4181,9 @@ function firstAdBlock(D, rec, P, url){
       <li><b>The form${W.needed?', and the number it opens':''}:</b> ${W.needed ? `open the form on the ad: <b>Chat on WhatsApp</b> must read <b>${n}</b>. A form the app made opens the Page’s primary number whatever was sent with it. If it is wrong, make the form in Ads Manager with the right number and put it on this ad there: when you tick below, the app takes the form from this ad and uses it for the rest.` : 'it is the form for this offer. If you put another form on this ad in Ads Manager, the app takes it from the ad when you tick below and uses it for the rest.'}</li>
       ${W.needed ? `<li><b>Identity → WhatsApp phone number:</b> Facebook fills in the Page’s own number and the app cannot set it. Leave it for now: you set it on <b>every</b> ad once they are all uploaded, and this screen reminds you.</li>` : ''}
     </ul>
+    ${firstLiveLine(D, U)}
     <div class="hint" style="margin:0 0 8px">Anything on the campaign or the ad set you fix in Ads Manager is left as it is by the app. A change to the words or the picture is made on this screen, not there: it would not reach the other ads.</div>
-    <div class="row" style="gap:8px;flex-wrap:wrap">${adUrl?`<a id="pbFirstOpen" href="${adUrl}" target="_blank" rel="noopener"><button type="button">Open it in Ads Manager ↗</button></a>`:''}<button class="primary" id="pbFirstOk" ${busy?'disabled':''} onclick="pbFirstCheck(true)">I checked it: it is right</button></div></div>`;
+    <div class="row" style="gap:8px;flex-wrap:wrap">${adUrl?`<a id="pbFirstOpen" href="${adUrl}" target="_blank" rel="noopener"><button type="button">Open it in Ads Manager ↗</button></a>`:''}<button class="primary" id="pbFirstOk" ${busy?'disabled':''} onclick="pbFirstCheck(true)">${F.live?.form_differs ? `I checked it: use its form for the other ${U.left}` : 'I checked it: it is right'}</button></div></div>`;
 }
 function waAdsBlock(D, rec, url){
   const U = D.upload, W = U?.whatsapp; if (!W?.needed || !U.made) return '';
@@ -4193,6 +4194,15 @@ function waAdsBlock(D, rec, url){
     <div style="margin:6px 0 8px">In Ads Manager, on every ad of this campaign: <b>Edit → Identity → WhatsApp phone number → ${n}</b>, then Publish. Facebook fills in the Page’s own number and the app cannot set or see it. Try ticking all the ads and pressing Edit once: where Ads Manager offers the field for several ads together it is one change; otherwise it is one ad at a time.</div>
     <div class="hint" style="margin:0 0 8px">An ad the app makes again later (new words, another form, a Stories image) is a new creative and loses the number: this reminder then comes back.</div>
     <div class="row" style="gap:8px;flex-wrap:wrap">${url?`<a href="${url}" target="_blank" rel="noopener"><button type="button">Open the campaign in Ads Manager ↗</button></a>`:''}<button class="primary" id="pbWaDone" ${busy?'disabled':''} onclick="pbWaCheck(true)">Done: every ad shows the right number</button></div></div>`;
+}
+// What the first ad carries on Facebook now, read back while it waits for the tick: another form, or other changes made by hand.
+function firstLiveLine(D, U){
+  const L = U.first?.live; if (!L || L.error) return '';
+  const now = L.form_name ? '“'+esc(L.form_name)+'”' : L.form_id ? 'form '+esc(L.form_id) : null, here = D.lead_form_name ? '“'+esc(D.lead_form_name)+'”' : 'another form';
+  if (L.form_differs && now) return `<div class="msg" id="pbFirstLive" data-live="form" style="margin:0 0 8px;border-left:3px solid var(--navy)"><b>You changed the form on this ad in Ads Manager.</b> On Facebook it now sends leads to <b>${now}</b>; this campaign is still set to ${here}. Press <b>I checked it: use its form for the other ${U.left}</b> below and the campaign takes that form: the other ${U.left} ads are made with it, and this ad is left exactly as you fixed it.</div>`;
+  if (L.adopted) return `<div class="hint" id="pbFirstLive" data-live="adopted" style="margin:0 0 8px">This ad already carries the form you chose here (you put it on the ad in Ads Manager): it is left as it is, and the other ${U.left} are made with the same form.</div>`;
+  if (L.changed) return `<div class="hint" id="pbFirstLive" data-live="changed" style="margin:0 0 8px">You changed this ad in Ads Manager since the app made it. When you tick below, what you changed on it is kept.</div>`;
+  return '';
 }
 async function pbFirstCheck(ok){
   try { const r = await api(`/api/client/${PB.gym}/batch/${PB.id}/upload-check`, { method:'POST', body:{ first: !!ok } });

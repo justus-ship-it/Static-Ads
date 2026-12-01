@@ -1410,6 +1410,40 @@ function sendFile(res, abs, req = null) {
   res.end(readFileSync(abs));
 }
 
+// ── The first ad, read back while it waits for the owner's tick (2026-12-01) ──
+// The owner fixed BFIT's test ad in Ads Manager (another form, made by hand with the right WhatsApp number) and could
+// not see how to point the other 49 ads at it: the tick that takes the form from the ad said so only in small print.
+// Now the Publish screen READS the first ad (one read-only call each time it opens) while it is not ticked, and says
+// what it carries: another creative than the app made, another form than the campaign's. Taking that form for the rest
+// is still the owner's click (the tick). One case needs no click: he has already CHOSEN here the form the ad carries on
+// Facebook — then the record simply follows the ad (nothing is written to Meta, nothing is decided), so the create
+// neither makes that ad again nor offers to "change the form" on it.
+async function firstAdLive(gym, dir, out, plan, profile, settings) {
+  const recPath = join(out, "publish.json"), rec = readJsonFile(recPath), first = firstAdOf(rec);
+  if (!first || rec?.done || settings?.checked?.first_ad === first.ad_id || (plan.ads || []).length < 2) return null;
+  let live;
+  {
+    try {
+      const cfg = metaConfig({ gym }); if (!cfg.token) return null;
+      const client = graphClient({ config: cfg }), ad = await client.get(first.ad_id, { fields: "id,creative{id,asset_feed_spec{call_to_actions},object_story_spec}" });
+      live = { creative_id: ad.creative?.id ? String(ad.creative.id) : null, form_id: JSON.stringify(ad.creative || {}).match(/"lead_gen_form_id":"(\d+)"/)?.[1] || null, name: null };
+      // A form the app has not seen by name yet (made in Ads Manager a minute ago): its name, best effort, through the Page's own token.
+      if (live.form_id && !formNameFor(dir, profile, live.form_id)) {
+        try { const token = await client.pageToken(profile.meta_assets?.page_id), fm = await client.get(live.form_id, { fields: "id,name,status,thank_you_page{button_type}" }, { token }), data = readLeadForms(dir);
+          (data.seen ||= {})[live.form_id] = { ...(data.seen[live.form_id] || {}), name: fm.name || null, status: fm.status || null, button: fm.thank_you_page?.button_type || null, number: data.seen[live.form_id]?.number ?? null }; writeLeadForms(dir, data); } catch { /* the name stays unknown */ }
+      }
+    } catch (e) { live = { error: scrubTokens(String(e.message || e)).slice(0, 200) }; }
+  }
+  if (live.error) return { error: live.error };
+  const planForm = plan.lead_form_id ? String(plan.lead_form_id) : null, changed = !!live.creative_id && live.creative_id !== String(first.creative_id || "");
+  let adopted = false;
+  if (changed && live.form_id && live.form_id === planForm && String(rec.ads?.[first.folder]?.facts?.form_id || "") !== planForm) {
+    const r = adoptHandFix(rec, first.folder, { creative_id: live.creative_id, form_id: live.form_id }, (plan.ads || []).find((a) => a.folder === first.folder) || null);
+    if (r.changed) { writeWhole(recPath, JSON.stringify(rec, null, 2)); adopted = true; }
+  }
+  return { creative_id: live.creative_id, form_id: live.form_id, form_name: live.form_id ? formNameFor(dir, profile, live.form_id) : null, changed: changed && !adopted, form_differs: !!live.form_id && live.form_id !== planForm, adopted };
+}
+
 // ── Music under the white-paper videos (video-music.mjs): one library for every gym, the owner's own tracks ──
 const MUSIC_SCRIPT = join(REPO_ROOT, "skills", "references", "video-music.mjs");
 function musicView() {
@@ -2623,11 +2657,13 @@ const server = createServer(async (req, res) => {
         let plan;
         const library = targetingLibrary();
         try { plan = buildPlan({ profile, batch, kept, presets, settings, copies: keptCopies(out), headlines: keptCopies(out, "headline"), own: ownCopies(out), library }); } catch (e) { return json(res, 400, { error: e.message }); }
+        // The first ad as it is on Facebook now, while it waits for the owner's tick (one read; GET only).
+        const first_live = req.method === "GET" ? await firstAdLive(gym, dir, out, plan, profile, settings) : null;
         const lead_form_name = formNameFor(dir, profile, plan.lead_form_id);
         const form_whatsapp = plan.lead_form_id ? whatsappOf(readLeadForms(dir), plan.lead_form_id) : null;
         const readiness = publishReadiness(plan, { formName: lead_form_name, formWhatsapp: form_whatsapp });
         const thumbs = Object.fromEntries(kept.map((a) => [a.folder, { url: fileUrl(gym, join(out, a.file)), story: a.story ? fileUrl(gym, join(out, a.story)) : null }]));
-        return json(res, 200, { plan, readiness, merged: batch?.imported === MERGED ? { from: (batch.merged_from || []).map((x) => x.batch || x), on_meta: !!readJsonFile(join(out, "publish.json"))?.campaign?.id } : null, lead_form_name, form_whatsapp, whatsapp: profile.meta_assets?.lead_form_whatsapp || null, upload: uploadChecks(plan, readJsonFile(join(out, "publish.json")), settings, { whatsapp: profile.meta_assets?.lead_form_whatsapp || null, formWhatsapp: !!form_whatsapp?.whatsapp }), form_swap: formSwapFor(dir, profile, plan, out), settings, settings_version: settingsVersion(settingsPath), thumbs, identity, pin_fill, presets_import, offer: batch?.offer || batch?.ads?.[0]?.words?.offer || null, pins: profile.targeting_defaults?.geo?.radius_pins || [], presets: [...liveTargeting(library).filter((e) => e.approved_on).map((e) => ({ id: `lib:${e.id}`, name: e.name, summary: summarise(e.spec), cost_per_lead: null, group: "shared", audience: e.audience, role: e.role })), ...livePresets(presets).map((p) => ({ id: p.id, name: p.name, summary: p.summary, cost_per_lead: p.stats?.cost_per_lead ?? null, group: "account", retargeting: isRetargeting(p) }))], cta: Object.fromEntries(Object.keys(CTA_TYPES).map((k) => [k, ctaLabel(k, gymLanguage(profile))])), words: { offer: batch.ads?.[0]?.words?.offer || null, audience: batch.ads?.[0]?.words?.audience || null, locations: [...new Set(batch.ads.map((a) => a.location))], areas: [...new Set(batch.ads.map((a) => a.location))].map(titleCase) }, copy: { drafts: readCopy(out).drafts, flat: flatCopies(out).map((d) => d.id), references: referencesFor(dir).length, library: { copy: liveEntries(undefined, "copy").length, headline: liveEntries(undefined, "headline").length }, max_options: MAX_OPTIONS }, published: readJsonFile(join(out, "publish.json")), room: roomFor(plan, out),
+        return json(res, 200, { plan, readiness, merged: batch?.imported === MERGED ? { from: (batch.merged_from || []).map((x) => x.batch || x), on_meta: !!readJsonFile(join(out, "publish.json"))?.campaign?.id } : null, lead_form_name, form_whatsapp, whatsapp: profile.meta_assets?.lead_form_whatsapp || null, upload: ((u) => (u.first && first_live ? { ...u, first: { ...u.first, live: first_live } } : u))(uploadChecks(plan, readJsonFile(join(out, "publish.json")), settings, { whatsapp: profile.meta_assets?.lead_form_whatsapp || null, formWhatsapp: !!form_whatsapp?.whatsapp })), form_swap: formSwapFor(dir, profile, plan, out), settings, settings_version: settingsVersion(settingsPath), thumbs, identity, pin_fill, presets_import, offer: batch?.offer || batch?.ads?.[0]?.words?.offer || null, pins: profile.targeting_defaults?.geo?.radius_pins || [], presets: [...liveTargeting(library).filter((e) => e.approved_on).map((e) => ({ id: `lib:${e.id}`, name: e.name, summary: summarise(e.spec), cost_per_lead: null, group: "shared", audience: e.audience, role: e.role })), ...livePresets(presets).map((p) => ({ id: p.id, name: p.name, summary: p.summary, cost_per_lead: p.stats?.cost_per_lead ?? null, group: "account", retargeting: isRetargeting(p) }))], cta: Object.fromEntries(Object.keys(CTA_TYPES).map((k) => [k, ctaLabel(k, gymLanguage(profile))])), words: { offer: batch.ads?.[0]?.words?.offer || null, audience: batch.ads?.[0]?.words?.audience || null, locations: [...new Set(batch.ads.map((a) => a.location))], areas: [...new Set(batch.ads.map((a) => a.location))].map(titleCase) }, copy: { drafts: readCopy(out).drafts, flat: flatCopies(out).map((d) => d.id), references: referencesFor(dir).length, library: { copy: liveEntries(undefined, "copy").length, headline: liveEntries(undefined, "headline").length }, max_options: MAX_OPTIONS }, published: readJsonFile(join(out, "publish.json")), room: roomFor(plan, out),
           // Testimonial videos and their own copy (2026-11-22): each video with what was read of it and its drafts; null for a batch with none.
           testimonials: (() => { const all = testimonialAds(out); if (!all.length) return null; const unread = all.filter((a) => !readTestimonialReadings(out).videos[a.id]?.reading).length; return { videos: testimonialsView(out), unread, per_video: TESTIMONIAL_COPIES, usd_read: Math.round(unread * TESTIMONIAL_USD * 100) / 100 }; })() });
       }
