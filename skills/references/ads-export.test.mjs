@@ -406,6 +406,10 @@ test("X8 videos by who presents and by kind (2026-11-18): this app's own video a
   assert.deepEqual(v.by_coach.map((x) => [x.value, x.ads, x.running, x.spend, x.leads, x.cost_per_lead, x.confidence]), [["Mei", 2, 1, 400, 30, 13.33, "solid"], ["Sam", 1, 1, 500, 22, 22.73, "solid"], [INVENTED, 1, 1, 50, 0, null, "none"]]);
   assert.deepEqual(v.by_kind.map((x) => [x.value, x.leads, x.cost_per_lead, x.confidence]), [["talking", 47, 17.02, "solid"], ["with exercises", 5, 20, "enough"], ["white paper", 0, null, "none"]]);
   assert.deepEqual(v.by_style.map((x) => [x.value, x.ads]), [["Week by week", 2]]);
+  // The music under a white-paper video (2026-12-01): its own split, the videos without a track left out.
+  assert.deepEqual(v.by_track, []);
+  const tr = videoResults([...rows, r({ video_kind: "white paper", video_music: "Fast One — Some Band", spend: 60, leads: 6 }), r({ video_kind: "white paper", video_music: "Fast One — Some Band", spend: 40, leads: 2 }), r({ video_kind: "white paper", video_music: "Slow One — Other", spend: 90, leads: 3 })]).by_track;
+  assert.deepEqual(tr.map((x) => [x.value, x.ads, x.spend, x.leads, x.cost_per_lead, x.confidence]), [["Fast One — Some Band", 2, 100, 8, 12.5, "enough"], ["Slow One — Other", 1, 90, 3, 30, "early"]]);
   // A coach against a coach: both solid, a gap of a quarter or more. The kinds: only one has 20 leads, so it is too early, and said with each one's leads.
   assert.deepEqual(v.said, [{ what: "who presents", kind: "finding", text: "Mei: SGD 13.33 a lead over 30 leads, 41% under Sam (SGD 22.73 over 22)." }, { what: "the kind of video", kind: "early", text: `Too early to compare the kind of video: each needs ${VIDEO_MIN_LEADS} leads — talking has 47, with exercises has 5, white paper has 0.` }]);
   // Level: both solid and under a quarter apart.

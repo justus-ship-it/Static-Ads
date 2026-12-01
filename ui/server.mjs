@@ -86,7 +86,7 @@ const IMPORT_SCRIPT = join(REPO_ROOT, "skills", "references", "import-gym.mjs");
 const STORIES_SCRIPT = join(REPO_ROOT, "skills", "references", "make-stories.mjs");
 const REFRESH_SCRIPT = join(REPO_ROOT, "skills", "references", "refresh-scenes.mjs");
 const CLEAN_SCRIPT = join(REPO_ROOT, "skills", "references", "clean-photo.mjs");
-import { syncMusic, adoptMusic, switchTrack as switchMusic, setStart as setMusicStart, musicDir as musicFolder, CLIP as MUSIC_CLIP } from "../skills/references/video-music.mjs";
+import { syncMusic, adoptMusic, switchTrack as switchMusic, setStart as setMusicStart, musicDir as musicFolder, CLIP as MUSIC_CLIP, setPick as setMusicPick, musicFor, layMusic } from "../skills/references/video-music.mjs";
 const COACH_SCRIPT = join(REPO_ROOT, "skills", "references", "coach-look.mjs");
 const FOOTAGE_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-editor.mjs");
 const FOOTAGE_CUT_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-cut.mjs");
@@ -2614,7 +2614,7 @@ const server = createServer(async (req, res) => {
         if (rid && req.method === "PUT") { const { note, retired } = await readBody(req); return view({ ref: editCopyRef(dir, decodeURIComponent(rid), { note, retired }) }); }
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
-    const rv = p.match(/^\/api\/client\/([^/]+)\/batch\/([^/]+)\/(progress|review|picks|publish|results|results\/pull|drift\/take|upload-check|video\/take|grow|add-ads|footage-words|testimonials|testimonials\/read|testimonials\/draft|testimonials\/name)$/);
+    const rv = p.match(/^\/api\/client\/([^/]+)\/batch\/([^/]+)\/(progress|review|picks|publish|results|results\/pull|drift\/take|upload-check|video\/take|video\/music|grow|add-ads|footage-words|testimonials|testimonials\/read|testimonials\/draft|testimonials\/name)$/);
     if (rv) {
       const [, gym, id, what] = rv;
       if (!okSlug(gym) || !existsSync(brandDir(gym))) return json(res, 400, { error: "bad gym" });
@@ -2806,6 +2806,20 @@ const server = createServer(async (req, res) => {
         let grown;
         try { grown = growBatch({ brandDir: dir, brief, add, briefPath: briefPath(gym, id) }); } catch (e) { return json(res, 400, { error: e.message }); }
         return json(res, 200, { ok: true, ...answer, brief: (({ offer, locations, audience, max_calls, generated }) => ({ offer, locations, audience: audience ?? null, max_calls, generated }))(grown.brief) });
+      }
+      // Another track under a white-paper video (2026-12-01): the owner's choice from the music list. The track is laid
+      // under the finished video in place of the one it has (the picture is not touched; nothing is filmed), for every
+      // location of that script, and the batch keeps the choice, so a later run cuts the same track in — on the beat.
+      if (what === "video/music" && req.method === "POST") {
+        if (activeRun(gym, id) || orphanBatch(gym, id)) return json(res, 409, { error: "this batch is being made right now: wait for the run to end, or stop it" });
+        const body = await readBody(req), bpath = join(out, "batch.json"), batch = readJsonFile(bpath), ad = (batch?.ads || []).find((a) => a.folder === String(body.ad || ""));
+        if (!ad || ad.video?.kind !== "paper") return json(res, 400, { error: "that is not a white-paper video of this batch" });
+        const key = ad.video.music?.key || ad.video.script_id;
+        try { setMusicPick({ outDir: out, key, id: String(body.track || ""), libDir: VIDEO_LIBRARY_DIR }); } catch (e) { return json(res, 400, { error: e.message }); }
+        const music = musicFor({ gymDir: dir, outDir: out, key, libDir: VIDEO_LIBRARY_DIR }), same = batch.ads.filter((a) => a.video?.kind === "paper" && (a.video.music?.key || a.video.script_id) === key && a.video_file && existsSync(join(out, a.video_file)));
+        try { for (const a of same) { const laid = layMusic({ video: join(out, a.video_file), music }); a.video.music = { ...laid, key }; } } catch (e) { return json(res, 500, { error: `the track could not be laid under the video: ${String(e.message || e).slice(0, 200)}` }); }
+        writeWhole(bpath, JSON.stringify(batch, null, 2));
+        return json(res, 200, { ok: true, music: { id: music.id, title: music.title, artist: music.artist }, videos: same.length, ...reviewState(gym, id) });
       }
       if (what === "video/take" && req.method === "POST") {
         if (activeRun(gym, id) || orphanBatch(gym, id)) return json(res, 409, { error: "this batch is being made right now: wait for the run to end, or stop it" });

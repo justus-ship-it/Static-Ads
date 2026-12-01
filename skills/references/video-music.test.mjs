@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { CLIP, DROP_DIRS, PICKS_FILE, musicDir, namesFrom, adoptMusic, syncMusic, readLibrary, usable, liveTracks, unreadTracks, trackName, pickStarts, startsOf, loudnessOf, gainFor, readMusic, switchTrack, setStart, musicUsed, pickTrack, musicFor, setPick, layMusic } from "./video-music.mjs";
+import { CLIP, DROP_DIRS, PICKS_FILE, musicDir, namesFrom, adoptMusic, syncMusic, readLibrary, usable, liveTracks, unreadTracks, trackName, pickStarts, startsOf, loudnessOf, gainFor, readMusic, switchTrack, setStart, musicUsed, pickTrack, musicFor, setPick, layMusic, beatTimes, onBeatCut, beatsFor } from "./video-music.mjs";
 
 const ffmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const ffm = (args) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
@@ -122,6 +122,8 @@ test("VM4 rotation and the cut: a video takes the track this gym has used least,
     const first = ["p-1", "p-2", "p-3", "p-4"].map((key) => musicFor({ gymDir: g, outDir: out("b1"), key, libDir: L }));
     assert.deepEqual(first.map((m) => m.title), ["One", "Two", "Three", "One"]);
     assert.deepEqual([first[0].file, first[0].start, typeof first[0].gain], [join(dir, "A - One.mp3"), 4, "number"]);
+    assert.ok(first[0].beats.length > 50 && first[0].beats.every((x, i) => Math.abs(x - (0.03 + i * 0.5)) < 0.04), "the track's beats come with it (a kick twice a second), worked out once and kept");
+    assert.deepEqual(readLibrary(L).tracks[0].clip.beats, first[0].beats);
     assert.deepEqual(["p-1", "p-2"].map((key) => musicFor({ gymDir: g, outDir: out("b1"), key, libDir: L }).title), ["One", "Two"], "a re-run keeps the batch's choice");
     assert.deepEqual(musicUsed(g), { [ids.One]: 2, [ids.Two]: 1, [ids.Three]: 1 });
     // The next batch starts with what the gym has used least; a folder set aside is not counted.
@@ -146,4 +148,21 @@ test("VM4 rotation and the cut: a video takes the track this gym has used least,
     assert.ok(Math.abs(body.lufs - CLIP.lufs) < 2 && body.peak <= CLIP.peak + 0.6, `every track plays at one loudness (${body.lufs} LUFS, peak ${body.peak})`);
     assert.ok(!Number.isFinite(tail.lufs) || tail.lufs < body.lufs - 12, "faded out at the end");
   } finally { rmSync(L, { recursive: true, force: true }); rmSync(d, { recursive: true, force: true }); }
+});
+
+test("VM5 the sheets change on the beat (2026-12-01): the beats of a track's cut are found — the tempo, made fine enough not to drift over a video, each beat pulled onto the real hit; a sheet's clip is kept a little shorter or longer so the next sheet comes up on a beat, never before its own sheet has gone and never past the clip's end; no beat in reach: the cut is as it was", (t) => {
+  // A beat every 0.48 s (125 a minute) for 40 s, after 3 s of quiet: not a whole number of frames, so a coarse tempo would drift.
+  const fps = 105, env = new Float64Array(43 * fps).fill(0.0005), period = 0.48;
+  for (let b = 3; b < 43; b += period) { const i = Math.round(b * fps); for (let k = 0; k < 5 && i + k < env.length; k++) env[i + k] = 0.6 - 0.1 * k; }
+  const got = beatTimes({ env, fps, from: 3 - 0.03, seconds: 34 });
+  assert.ok(Math.abs(got.bpm - 125) < 1, `the tempo: ${got.bpm}`);
+  assert.ok(got.beats.length >= 68 && got.beats.length <= 72, `a beat for each hit: ${got.beats.length}`);
+  assert.ok(got.beats.every((x, i) => Math.abs(x - (0.03 + i * period)) < 0.03), "no drift from the first beat to the last");
+  assert.deepEqual(beatTimes({ env: env.slice(0, 2 * fps), fps }), { bpm: null, beats: [] }, "too short to have a beat");
+  // The cut: the change is seen at the middle of the fade; the nearest beat the clip can be kept to is taken.
+  const beats = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7];
+  assert.deepEqual(onBeatCut({ at: 0, to: 3.3, lo: 3.0, hi: 3.9, fade: 0.25, beats }), { to: 3.125, beat: 3 }, "kept a little shorter: the change lands on the beat at 3 s");
+  assert.deepEqual(onBeatCut({ at: 2.875, to: 3.3, lo: 3.0, hi: 3.9, fade: 0.25, beats }), { to: 3.25, beat: 6 }, "the next clip starts where the last ended, less the fade");
+  assert.deepEqual(onBeatCut({ at: 0, to: 3.3, lo: 3.2, hi: 3.3, fade: 0.25, beats }), { to: 3.3, beat: null }, "no beat the clip can be kept to: as it was");
+  assert.deepEqual(onBeatCut({ at: 0, to: 3.3, lo: 3.0, hi: 3.9, fade: 0.25, beats: [] }), { to: 3.3, beat: null });
 });

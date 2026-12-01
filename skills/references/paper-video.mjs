@@ -46,7 +46,7 @@ import { launchBrowser, isWholeCountry } from "./render-composites.mjs";
 import { onAdProblems } from "./cards.mjs";
 import { COPY_MODEL, plainDashes, gymLanguage } from "./draft-copy.mjs";
 import { wordingRule, nameInAds } from "./client-config.mjs";
-import { layMusic } from "./video-music.mjs";
+import { layMusic, onBeatCut } from "./video-music.mjs";
 import { themeOf, themeRule, readScripts, writeScripts, coachStore, stillFault, stillWhy, presenterOf, presenterWords, realModels, closingLine, closingFor, endsWithClosing, closingAlone, plainWords, hardWords, PLAIN_RULE, FIRST_PERSON, FIRST_PERSON_ZH, isZh, units, zhForm, TAP, IDEAL_BODY, countryNamed, factsFor, painsFor, painSources, fillLine, wordCount, videoLibraryDir, clipStore, asideOf, ownerKeptClip, durationOf, hasFfmpeg, letteringOf, LIVE, USD_PER_SECOND, USD_PER_IMAGE } from "./presenter-video.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -724,14 +724,16 @@ export async function makePaperVideos({ gymDir, outDir, script, areas, offer, ro
       if (none >= 0) { const s = sheets[none]; videos.push({ area, script_id: script.id, kind: "paper", ...who, ...(s.refused ? { refused: true } : {}), failed: s.words ? `${label(none)} ${s.why}` : s.refused ? `${label(none)}: ${s.why}. Nothing else is lost: Run again tries only this sheet; if it is refused again, change its words` : `${label(none)}: ${s.why}` }); continue; }
       onProgress({ stage: "cut", area, paper: true });
       // Each clip is kept until its sheet has fallen out of the frame (the last one: while the sheet is held), and fades into the next; a sheet that is never dropped is cut at its end.
-      const cuts = [], starts = []; let at = 0;
+      // With music, each change of sheet lands ON a beat where the clip allows it: the clip is kept until the sheet has gone (0.3 s past its drop at least) and never past its own end.
+      const cuts = [], starts = []; let at = 0, onBeat = 0;
       for (const [i, s] of sheets.entries()) {
-        const t = s.check.timing, to = i === last ? Math.min(LAST_KEEP, t.leave != null ? Math.max(0.5, t.leave - 0.1) : t.duration) : t.drop != null && t.drop > 0 ? Math.min(t.duration - 0.04, t.drop + DROP_KEEP) : t.duration;
+        const t = s.check.timing, to0 = i === last ? Math.min(LAST_KEEP, t.leave != null ? Math.max(0.5, t.leave - 0.1) : t.duration) : t.drop != null && t.drop > 0 ? Math.min(t.duration - 0.04, t.drop + DROP_KEEP) : t.duration;
+        const snap = music?.beats?.length && i < last && t.drop != null && t.drop > 0 ? onBeatCut({ at, to: to0, lo: Math.min(to0, t.drop + 0.3), hi: Math.min(t.duration - 0.04, t.drop + 1.1), fade: SHEET_FADE, beats: music.beats }) : null, to = snap?.beat != null ? snap.to : to0; if (snap?.beat != null) onBeat++;
         cuts.push({ file: s.file, to: round(to) }); starts.push(round(at)); at += cuts[i].to - (sheets.length > 1 ? SHEET_FADE : 0);
       }
       const file = joinSheets({ clips: cuts, out: join(outDir, `${script.id}${coach ? `--${coach.key}` : ""}-${slug(area)}.mp4`) });
       // Music (video-music.mjs): the batch's track for this script, from its upbeat stretch, in place of the room's hum. The picture is not encoded again.
-      const sound = music ? layMusic({ video: file, music }) : null;
+      const sound = music ? { ...layMusic({ video: file, music }), ...(music.beats?.length ? { on_beat: onBeat, changes: sheets.length - 1 } : {}) } : null;
       const poster = file.replace(/\.mp4$/, ".jpg"); ff(["-ss", "0.8", "-i", file, "-frames:v", "1", "-q:v", "3", poster]);
       const parts = sheets.map((s, i) => ({ line: i + 1, label: label(i), text: s.text, clip: basename(s.file), takes: s.all, seconds: s.seconds, at: starts[i], ...(s.per_area ? { per_area: true } : {}), ...(s.kept ? { kept: s.kept } : {}), ...(s.passed ? {} : { flag: { why: s.why, kind: s.kind } }) }));
       const flags = parts.filter((p) => p.flag).map((p) => ({ line: p.line, label: p.label, why: p.flag.why, kind: p.flag.kind }));

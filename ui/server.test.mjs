@@ -4283,7 +4283,7 @@ test("U64 white-paper videos through the panel (2026-11-15): the third kind's sc
     assert.deepEqual(await ev("[document.querySelector('#rvCards figcaption').innerText, document.querySelector('#rvLines .hd').innerText, document.querySelectorAll('#rvLines .ln').length, document.querySelector('.rv-badge').innerText, [...document.querySelectorAll('#rvLines .ln.flag button')].map(b => b.textContent), document.querySelector('#rvLines .ln:not(.flag) button[data-film]').textContent]"),
       ["9:16 · WHITE-PAPER VIDEO · NO VOICE · 3 S · REELS, STORIES AND FEED", "THE SHEETS OF THIS VIDEO · WHITE PAPER, NO VOICE", 7, "Waiting for you · 1 sheet did not pass", ["▶ 0:00", "Film this sheet again…", "Use this take anyway…", "Edit the sheet…"], "Film this sheet again…"]);
     assert.match(await ev("document.querySelector('#rvWait').innerText"), /^One sheet did not pass the check\. The video is cut for you to watch: decide that sheet below/);
-    assert.match(await ev("document.querySelector('#rvInfo').innerText.replace(/\\s+/g, ' ')"), /101 BISHAN white-paper video no music under it waiting for you: 1 sheet did not pass its check/);
+    assert.match(await ev("document.querySelector('#rvInfo').innerText.replace(/\\s+/g, ' ')"), /101 BISHAN white-paper video no music under it · change the music… waiting for you: 1 sheet did not pass its check/);
     await ev("rvFilmAgain(2); true");
     assert.deepEqual(await ev("[document.querySelector('#gModal h2').textContent, /The 2 takes on file are set aside \\(kept, never used\\) and the sheet is filmed fresh from the same picture, its words written on by software as before\\./.test(document.querySelector('#gModal .hint').innerText), /^About (\\d+) s of video \\(US\\$\\d+\\.\\d\\d\\), never more than/.test(document.querySelector('#rvFilmCost').innerText)]"), ["Film this sheet again?", true, true]);
     await ev("document.querySelector('#gModal').innerHTML = ''; true");
@@ -4342,6 +4342,30 @@ test("U64 white-paper videos through the panel (2026-11-15): the third kind's sc
     await until("location.hash.endsWith('/scenes') && !!document.querySelector('#vsOfferIn')");
     assert.deepEqual(await ev("[document.querySelector('#vsOfferIn').value, document.querySelector('#gModal h3').textContent, /Every draft has one sheet that says places are limited\\..* Keep asks you if it is true before the script can be filmed\\./.test(document.querySelector('#gModal').textContent.replace(/\\s+/g, ' ')) && document.querySelector('#vsTabs .sel').dataset.vtab === 'paper' && !document.querySelector('#psDraftMore').open && !!document.querySelector('#vsPainIn') && !document.querySelector('#vsPainIn').closest('details')]"), ["6 Week Full Body Transformation", "Draft white-paper scripts", true]);
     await ev("document.querySelector('#gModal').innerHTML = ''; true");
+    // ── Change the music… (2026-12-01): another track under the finished video, from the music list; nothing is filmed ──
+    { const { execFileSync, spawnSync } = await import("node:child_process");
+      if (spawnSync("ffmpeg", ["-version"]).status === 0) {
+        const mdir = join(dirname(brands), "library", "music", "white-paper"); rmSync(mdir, { recursive: true, force: true }); mkdirSync(mdir, { recursive: true });
+        for (const [n, hz] of [["Some Band - Fast One.mp3", 440], ["Other - Second.mp3", 520]]) execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `aevalsrc='0.6*sin(2*PI*70*t)*exp(-9*mod(t,0.5))+0.2*sin(2*PI*${hz}*t)':s=44100:d=45`, "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", join(mdir, n)]);
+        let lib = await (await call("/api/library/music")).json(); const data = JSON.parse(readFileSync(join(mdir, "music.json"), "utf-8"));
+        for (const x of data.tracks) x.clip = { start: 2, gain: -4, by: "rule" }; writeFileSync(join(mdir, "music.json"), JSON.stringify(data));
+        const ids = Object.fromEntries(data.tracks.map((x) => [x.title, x.id])), bfile = join(out, "batch.json"), adNow = () => JSON.parse(readFileSync(bfile, "utf-8")).ads.find((a) => a.video?.kind === "paper");
+        const folder = adNow().folder, vfile = join(out, adNow().video_file), size0 = readFileSync(vfile).length;
+        const M = async (body, opts = {}) => { const r = await call(`/api/client/${GYM}/batch/u64-batch/video/music`, { method: "POST", body, ...opts }); return [r.status, await r.json()]; };
+        assert.equal((await M({ ad: folder, track: ids["Fast One"] }, { token: null }))[0], 403);
+        let [st, D] = await M({ ad: "nothing-here", track: ids["Fast One"] }); assert.deepEqual([st, D.error], [400, "that is not a white-paper video of this batch"]);
+        [st, D] = await M({ ad: folder, track: "m-0000000000" }); assert.deepEqual([st, /not in the library, or is switched off/.test(D.error)], [400, true]);
+        [st, D] = await M({ ad: folder, track: ids["Fast One"] });
+        assert.deepEqual([st, D.music.title, D.videos, adNow().video.music.title, adNow().video.music.from, Object.values(JSON.parse(readFileSync(join(out, "video-music.json"), "utf-8")).picks)[0].id, readFileSync(vfile).length !== size0], [200, "Fast One", 1, "Fast One", 2, ids["Fast One"], true], JSON.stringify(D).slice(0, 300));
+        // On the page: the track is named, and the dialog offers the other one.
+        const loaded2 = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u64m#/${GYM}/review/u64-batch` }, sessionId); await loaded2;
+        await until("/music: Fast One — Some Band · change the music…/.test(document.querySelector('#rvMusic')?.textContent || '')");
+        await ev("document.querySelector('#rvMusicChange').click(); true"); await until("!!document.querySelector('#rvMusicCard')");
+        assert.deepEqual(await ev("[...document.querySelectorAll('#rvMusicCard [data-pick]')].map(r => [r.querySelector('b').textContent, /on this video now/.test(r.textContent), !!r.querySelector('button')])"), [["Second", false, true], ["Fast One", true, false]]);
+        await ev("document.querySelector('#rvMusicCard [data-pick] button').click(); true"); await until("/music: Second — Other/.test(document.querySelector('#rvMusic')?.textContent || '')");
+        assert.equal(adNow().video.music.id, ids.Second);
+        rmSync(join(dirname(brands), "library", "music"), { recursive: true, force: true });
+      } }
   } finally { writeFileSync(pf, before); if (had != null) writeFileSync(scriptsFile, had); else rmSync(scriptsFile, { force: true }); rmSync(out, { recursive: true, force: true }); rmSync(join(g, "batches", "u64-batch"), { recursive: true, force: true }); if (id) rmSync(join(g, "video-clips", id), { recursive: true, force: true }); }
 });
 

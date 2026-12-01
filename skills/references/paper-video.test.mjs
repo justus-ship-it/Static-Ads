@@ -449,10 +449,14 @@ test("PP10 music under a white-paper video (2026-12-01): given the batch's track
     const hum = loudnessOf(plain.videos[0].file, 1, 6), seconds = plain.videos[0].seconds;
     // A track: four quiet seconds, then a loud beat.
     const file = join(d, "track.mp3"); ffm(["-f", "lavfi", "-i", "aevalsrc='if(lt(t,4),0.02*sin(2*PI*440*t),0.7*sin(2*PI*70*t)*exp(-9*mod(t-4,0.5))+0.25*sin(2*PI*440*t))':s=44100:d=50", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", file]);
-    const music = { id: "m-0123456789", title: "Fast One", artist: "Some Band", file, start: 4, gain: gainFor(loudnessOf(file, 4, 30)) };
+    const beats = Array.from({ length: 70 }, (_, i) => Math.round((0.03 + i * 0.5) * 1000) / 1000), music = { id: "m-0123456789", title: "Fast One", artist: "Some Band", file, start: 4, gain: gainFor(loudnessOf(file, 4, 30)), beats };
     const filmed = f.calls.clip.length, r = await makePaperVideos({ ...base, music });
     assert.equal(f.calls.clip.length, filmed, "the clips on file are reused: only the cut is made again");
-    assert.deepEqual(r.videos[0].music, { id: "m-0123456789", title: "Fast One", artist: "Some Band", from: 4 });
+    assert.deepEqual(r.videos[0].music, { id: "m-0123456789", title: "Fast One", artist: "Some Band", from: 4, on_beat: GOOD.length - 1, changes: GOOD.length - 1 });
+    // The sheets change ON the beat: each change (the middle of the fade into the next sheet) is on one of the track's beats, and no sheet is cut before it has gone.
+    assert.ok(r.videos[0].parts.slice(1).every((p) => beats.some((x) => Math.abs(p.at + SHEET_FADE / 2 - x) < 0.02)), JSON.stringify(r.videos[0].parts.map((p) => p.at)));
+    assert.ok(r.videos[0].parts.slice(1).every((p, i) => p.at - r.videos[0].parts[i].at >= 2.7 + 0.3 - SHEET_FADE - 0.02), "every sheet is kept until it has gone (it drops at 2.7 s)");
+    assert.ok(plain.videos[0].parts.slice(1).some((p) => !beats.some((x) => Math.abs(p.at + SHEET_FADE / 2 - x) < 0.02)), "without music the cuts are where they were");
     assert.ok(Math.abs(r.videos[0].seconds - seconds) < 0.2, "the video is as long as it was");
     const now = loudnessOf(r.videos[0].file, 1, 6);
     assert.ok(Math.abs(now.lufs - MUSIC_CLIP.lufs) < 2.5 && Math.abs(now.lufs - hum.lufs) > 1, `the track plays at its one loudness in place of the clips' sound (${now.lufs} LUFS; the hum was ${hum.lufs})`);

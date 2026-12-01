@@ -16,6 +16,8 @@
  *     call a track): upbeat from its first second or not, a clean start, and any swear word in the lyrics — Meta
  *     refuses profanity in an ad, so a cut with one is passed over for the next-best stretch, and a track with no clean
  *     stretch is switched off with the reason (the owner's Switch on stands over it).
+ *   • The sheets change ON the beat: the track's beats are worked out once (`beatTimes`, `beatsFor`) and each sheet's
+ *     clip is kept a little shorter or longer so the next sheet comes up on one (`onBeatCut`, in the white-paper cut).
  *   • The cut of a video takes the track from its start for as long as the video runs, at one loudness for every track
  *     (`CLIP.lufs`), faded out over the last moment (`layMusic`: the picture is not re-encoded). The clips' own room
  *     sound is dropped.
@@ -238,6 +240,45 @@ export function setStart(libDir, id, at, { loudness = loudnessOf, cut = cutClip 
   writeLibrary(libDir, data); return t;
 }
 
+// ── the beat ─────────────────────────────────────────────────────────────────
+/**
+ * The beats of a stretch of a track (pure), so a white-paper video's sheets can change ON the beat (2026-12-01).
+ * `env` / `low`: frame energies of the whole sound and of its low end; `from`: where the stretch begins, in seconds;
+ * the answer's times count from there. The tempo is the lag at which the beat's own pattern repeats best (70 to 180
+ * beats a minute, a little weight toward 120), made finer over two, four and eight beats — one frame's error in one
+ * beat is a quarter of a second of drift by the end of a video. Then each beat is stepped from the one before and
+ * pulled half-way onto the nearest real hit, so a track that breathes is followed. { bpm, beats[] }.
+ */
+export function beatTimes({ env, low = env, fps = FPS, from = 0, seconds = CLIP.seconds }) {
+  const i0 = Math.max(1, Math.round(from * fps)), i1 = Math.min(env.length, Math.round((from + seconds) * fps)), n = i1 - i0; if (n < fps * 4) return { bpm: null, beats: [] };
+  const jump = (arr, i) => Math.max(0, Math.log(1 + 1e4 * arr[i]) - Math.log(1 + 1e4 * arr[i - 1])), o = new Float64Array(n); let mean = 0;
+  for (let k = 0; k < n; k++) { o[k] = jump(low, i0 + k) + 0.5 * jump(env, i0 + k); mean += o[k] / n; }
+  const ac = (L) => { let s = 0; const m = n - L; if (m < 8) return -1; for (let k = 0; k < m; k++) s += o[k] * o[k + L]; return s / m; };
+  let lag = 0, top = -1; for (let L = Math.round(fps * 60 / 180); L <= Math.round(fps * 60 / 70); L++) { const bpm = 60 * fps / L, s = ac(L) * Math.exp(-0.5 * (Math.log2(bpm / 120) / 0.7) ** 2); if (s > top) { top = s; lag = L; } }
+  let period = lag; for (const mult of [2, 4, 8]) { const c = Math.round(period * mult); let bt = c, tp = -1; for (let L = c - 2; L <= c + 2; L++) { const s = ac(L); if (s > tp) { tp = s; bt = L; } } if (tp > 0) period = bt / mult; }
+  const near = (p, w) => { let m = -1, v = 0; for (let k = Math.max(0, Math.round(p - w)); k <= Math.min(n - 1, Math.round(p + w)); k++) if (o[k] > v) { v = o[k]; m = k; } return v > 2 * mean ? m : -1; };
+  const beats = []; let t = Math.max(0, near(0.08 * fps, 0.1 * fps));
+  while (t < n) { beats.push(round(t / fps, 1000)); const p = t + period, hit = near(p, 0.06 * fps); t = hit < 0 ? p : 0.5 * p + 0.5 * hit; }
+  return { bpm: round(60 * fps / period, 10), beats };
+}
+/** The beats of a track's own cut, worked out once and kept with the track (again when its start is moved). */
+export function beatsFor(libDir, track) {
+  const data = readLibrary(libDir), t = data.tracks.find((x) => x.id === track.id); if (!t?.clip) return [];
+  if (Array.isArray(t.clip.beats) && t.clip.beats_from === t.clip.start) return t.clip.beats;
+  try { const file = join(musicDir(libDir), t.file), b = beatTimes({ env: envelope(pcmOf(file)), low: envelope(pcmOf(file, "lowpass=f=160")), from: t.clip.start }); t.clip.beats = b.beats; t.clip.bpm = b.bpm; t.clip.beats_from = t.clip.start; writeLibrary(libDir, data); return b.beats; } catch { return []; }
+}
+/**
+ * Where one sheet's clip is cut so the change to the next lands on a beat (pure). `at`: where the clip starts in the
+ * video; `to`: how long it would be kept; `lo` / `hi`: the shortest and longest it may be kept (the sheet has gone,
+ * the clip has not run out); the change is seen at the middle of the fade, `fade / 2` before the clip ends. The beat
+ * nearest the change as it stands is taken when the clip can be kept to it: { to, beat } — else { to, beat: null }.
+ */
+export function onBeatCut({ at, to, lo, hi, fade = 0, beats = [] }) {
+  const want = at + to - fade / 2; let best = null;
+  for (const b of beats) { const len = b - at + fade / 2; if (len < lo - 1e-6 || len > hi + 1e-6) continue; if (best == null || Math.abs(b - want) < Math.abs(best - want)) best = b; }
+  return best == null ? { to, beat: null } : { to: round(best - at + fade / 2, 1000), beat: best };
+}
+
 // ── rotation ─────────────────────────────────────────────────────────────────
 const picksOf = (outDir) => { const j = readJson(join(outDir, PICKS_FILE)); return j && typeof j.picks === "object" && j.picks ? j.picks : {}; };
 /** How often each track has gone under this gym's videos: every batch's picks (never a folder set aside). */
@@ -262,7 +303,7 @@ export function musicFor({ gymDir, outDir, key, libDir = libraryDir() }) {
     t = pickTrack(tracks, used); picks[key] = { id: t.id, title: t.title, artist: t.artist, at: new Date().toISOString() };
     mkdirSync(outDir, { recursive: true }); writeFileSync(join(outDir, PICKS_FILE), JSON.stringify({ picks }, null, 2) + "\n");
   }
-  return { id: t.id, title: t.title, artist: t.artist, file: join(musicDir(libDir), t.file), start: t.clip.start, gain: t.clip.gain ?? 0 };
+  return { id: t.id, title: t.title, artist: t.artist, file: join(musicDir(libDir), t.file), start: t.clip.start, gain: t.clip.gain ?? 0, beats: beatsFor(libDir, t) };
 }
 /** The owner's own choice of track for one video of a batch (a later run cuts it in). */
 export function setPick({ outDir, key, id, libDir = libraryDir() }) {

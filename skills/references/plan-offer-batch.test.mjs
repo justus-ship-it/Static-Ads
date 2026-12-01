@@ -1252,7 +1252,7 @@ test("B18 white-paper videos in a batch (2026-11-15): the third count — a brie
     const logs2 = [], r2 = await runBatch({ brandDir: dir, brief, deps: { ...fakes([]), browser, videoModels }, log: (m) => logs2.push(m) });
     const ad2 = JSON.parse(readFileSync(join(r2.out, "batch.json"), "utf-8")).ads[0], picks = JSON.parse(readFileSync(join(r2.out, "video-music.json"), "utf-8")).picks;
     assert.ok(logs2.some((m) => /music: Fast One — Some Band/.test(m)), logs2.join("\n"));
-    assert.deepEqual([ad2.video.music, Object.keys(picks), picks[script.id].id, made.clip.length], [{ id: lib.tracks[0].id, title: "Fast One", artist: "Some Band", from: 2 }, [script.id], lib.tracks[0].id, 7]);
+    assert.deepEqual([ad2.video.music, Object.keys(picks), picks[script.id].id, made.clip.length], [{ id: lib.tracks[0].id, title: "Fast One", artist: "Some Band", from: 2, on_beat: 6, changes: 6, key: script.id }, [script.id], lib.tracks[0].id, 7]);   // every change of sheet lands on a beat of the track; the pick's key is kept so the track can be changed later
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
