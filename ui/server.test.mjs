@@ -4283,7 +4283,7 @@ test("U64 white-paper videos through the panel (2026-11-15): the third kind's sc
     assert.deepEqual(await ev("[document.querySelector('#rvCards figcaption').innerText, document.querySelector('#rvLines .hd').innerText, document.querySelectorAll('#rvLines .ln').length, document.querySelector('.rv-badge').innerText, [...document.querySelectorAll('#rvLines .ln.flag button')].map(b => b.textContent), document.querySelector('#rvLines .ln:not(.flag) button[data-film]').textContent]"),
       ["9:16 · WHITE-PAPER VIDEO · NO VOICE · 3 S · REELS, STORIES AND FEED", "THE SHEETS OF THIS VIDEO · WHITE PAPER, NO VOICE", 7, "Waiting for you · 1 sheet did not pass", ["▶ 0:00", "Film this sheet again…", "Use this take anyway…", "Edit the sheet…"], "Film this sheet again…"]);
     assert.match(await ev("document.querySelector('#rvWait').innerText"), /^One sheet did not pass the check\. The video is cut for you to watch: decide that sheet below/);
-    assert.match(await ev("document.querySelector('#rvInfo').innerText.replace(/\\s+/g, ' ')"), /101 BISHAN white-paper video waiting for you: 1 sheet did not pass its check/);
+    assert.match(await ev("document.querySelector('#rvInfo').innerText.replace(/\\s+/g, ' ')"), /101 BISHAN white-paper video no music under it waiting for you: 1 sheet did not pass its check/);
     await ev("rvFilmAgain(2); true");
     assert.deepEqual(await ev("[document.querySelector('#gModal h2').textContent, /The 2 takes on file are set aside \\(kept, never used\\) and the sheet is filmed fresh from the same picture, its words written on by software as before\\./.test(document.querySelector('#gModal .hint').innerText), /^About (\\d+) s of video \\(US\\$\\d+\\.\\d\\d\\), never more than/.test(document.querySelector('#rvFilmCost').innerText)]"), ["Film this sheet again?", true, true]);
     await ev("document.querySelector('#gModal').innerHTML = ''; true");
@@ -5360,4 +5360,63 @@ test("U81 one ad first, checked, then the rest; the WhatsApp number by hand (202
     [st, r] = await check({ whatsapp: false }); assert.equal(st, 200); [st, r] = await check({ first: false }); assert.equal(st, 200);
     assert.deepEqual(JSON.parse(readFileSync(sfile, "utf-8")).checked, {});
   } finally { await panel.stop(); panel = main; graph.server.close(); rmSync(join(out, "publish.json"), { force: true }); rmSync(sfile, { force: true }); writeFileSync(pfile, savedProfile); if (savedForms != null) writeFileSync(lfile, savedForms); else rmSync(lfile, { force: true }); }
+});
+
+test("U82 music under white-paper videos (2026-12-01): one list for every gym — each track's cut with a player, what the listening pass heard and why one is off; Switch off… asks why, Switch on stands over the check, the owner's own start is kept; listening to new tracks is a confirmed run; the White paper tab shows the list and says when no track is ready", async (t) => {
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("ffmpeg is not installed");
+  const lib = join(dirname(brands), "library"), mdir = join(lib, "music", "white-paper"), M = async (path = "", opts) => { const r = await call(`/api/library/music${path}`, opts); return [r.status, r.headers.get("content-type"), path.endsWith("/clip") && r.status === 200 ? (await r.arrayBuffer()).byteLength : await r.json()]; };
+  const track = (name, hz) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `aevalsrc='if(lt(t,4),0.02*sin(2*PI*${hz}*t),0.7*sin(2*PI*70*t)*exp(-9*mod(t-4,0.5))+0.25*sin(2*PI*${hz}*t))':s=44100:d=50`, "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", join(mdir, name)]);
+  try {
+    rmSync(mdir, { recursive: true, force: true });
+    let [st, , D] = await M();
+    assert.deepEqual([st, D.tracks, D.ready, D.unread, D.off, D.reading, D.seconds, D.folder.endsWith(join("music", "white-paper"))], [200, [], 0, 0, 0, null, 34, true]);
+    // Three tracks: one read and ready, one the check switched off as a preview file, one not listened to yet.
+    mkdirSync(join(mdir, "clips"), { recursive: true }); track("Some Band - Fast One.mp3", 440); track("Other - Marked.mp3", 520); track("Third - New.mp3", 600);
+    [st, , D] = await M(); assert.deepEqual([D.tracks.map((x) => [x.title, x.artist, x.state]), D.unread], [[["Marked", "Other", "unread"], ["Fast One", "Some Band", "unread"], ["New", "Third", "unread"]], 3]);
+    const data = JSON.parse(readFileSync(join(mdir, "music.json"), "utf-8")), id = Object.fromEntries(data.tracks.map((x) => [x.title, x.id]));
+    for (const x of data.tracks) {
+      if (x.title === "Fast One") { x.clip = { start: 4, gain: -5, by: "rule" }; x.heard = { upbeat: 8, mood: "bright driving", vocals: "none", watermark: null }; writeFileSync(join(mdir, "clips", `${x.id}.m4a`), "sound"); }
+      if (x.title === "Marked") { x.clip = { start: 4, gain: -5, by: "rule" }; x.heard = { upbeat: 7, mood: "funky", vocals: "none", watermark: "Somesite dot com" }; x.off = { reason: "a spoken watermark is over the music (\"Somesite dot com\"): this is a music site's preview file, not the licensed download. Put the licensed file in the folder in its place", by: "check", kind: "watermark" }; }
+    }
+    writeFileSync(join(mdir, "music.json"), JSON.stringify(data));
+    [st, , D] = await M();
+    assert.deepEqual([D.ready, D.unread, D.off, D.tracks.map((x) => [x.title, x.state, x.start, x.yours, x.clip, x.off?.kind || null])], [1, 1, 1, [["Marked", "off", 4, false, null, "watermark"], ["Fast One", "ready", 4, false, `/api/library/music/${id["Fast One"]}/clip`, null], ["New", "unread", null, false, null, null]]]);
+    assert.deepEqual(await M(`/${id["Fast One"]}/clip`), [200, "audio/mp4", 5]);
+    assert.equal((await M(`/${id.New}/clip`))[0], 404);
+    // The owner's word on a track.
+    assert.equal((await call(`/api/library/music/${id["Fast One"]}`, { method: "PUT", body: { off: true, reason: "x" }, token: null })).status, 403);
+    [st, , D] = await M(`/${id["Fast One"]}`, { method: "PUT", body: {} }); assert.deepEqual([st, D.error], [400, "say what to change: on, off with a reason, or the start in seconds"]);
+    [st, , D] = await M(`/${id["Fast One"]}`, { method: "PUT", body: { off: true } }); assert.deepEqual([st, D.error], [400, "say why this track is switched off"]);
+    [st, , D] = await M(`/${id["Fast One"]}`, { method: "PUT", body: { off: true, reason: "too slow" } }); assert.deepEqual([st, D.ready, D.tracks[1].off], [200, 0, { reason: "too slow", by: "owner", kind: null }]);
+    [st, , D] = await M(`/${id["Fast One"]}`, { method: "PUT", body: { on: true } }); assert.deepEqual([D.ready, D.tracks[1].state], [1, "ready"]);
+    [st, , D] = await M(`/${id.Marked}`, { method: "PUT", body: { on: true } }); assert.deepEqual([D.ready, D.tracks[0].state, D.tracks[0].off], [2, "ready", null], "his Switch on stands over the check");
+    [st, , D] = await M(`/${id["Fast One"]}`, { method: "PUT", body: { start: 45 } }); assert.deepEqual([st, /must leave at least 10 seconds/.test(D.error)], [400, true]);
+    [st, , D] = await M(`/${id["Fast One"]}`, { method: "PUT", body: { start: 6.5 } }); assert.deepEqual([st, D.tracks[1].start, D.tracks[1].yours], [200, 6.5, true]);
+    assert.ok((await M(`/${id["Fast One"]}/clip`))[2] > 1000, "the cut to listen to is made again from the new start");
+    // Listening to the new one is a run, started only on what is true now.
+    let r = await call("/api/run", { method: "POST", body: { kind: "music-read", confirm: { unread: 2 } } }); assert.deepEqual([r.status, (await r.json()).unread], [409, 1]);
+    // The page: the list under the White paper tab.
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text); return result.value; };
+    const until = async (cond) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(cond))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(cond), cond); };
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u82#/${GYM}/scenes` }, sessionId); await loaded;
+    await until("!!document.querySelector('#vsTabs')"); await ev("vsTab('paper'); true"); await until("!!document.querySelector('#muBlock')");
+    assert.match(await ev("document.querySelector('#muBlock summary').textContent"), /^Music · 2 tracks ready · 1 new$/);
+    assert.deepEqual(await ev("[...document.querySelectorAll('#muBlock [data-track]')].map(r => [r.dataset.state, r.querySelector('b').textContent, !!r.querySelector('audio'), r.querySelector('[data-start]')?.textContent || null, [...r.querySelectorAll('button')].map(b => b.textContent)])"),
+      [["ready", "Marked", false, "plays from 0:04", ["Switch off…", "Change where it starts…"]], ["ready", "Fast One", true, "plays from 0:06 · your start", ["Switch off…", "Change where it starts…"]], ["unread", "New", false, null, []]]);
+    assert.deepEqual(await ev("[document.querySelector('#muRead').textContent, !!document.querySelector('#muNone')]"), ["Listen to 1 new track…", false]);
+    await ev("muReadAsk(); true"); assert.match(await ev("document.querySelector('#muCost').textContent"), /2 small calls to the checking model, a few cents in all/); await ev("document.querySelector('#gModal').innerHTML=''; true");
+    // Switch off… asks why; a refusal stays in the dialog.
+    await ev(`muOff(${JSON.stringify(id.Marked)}); true`); await ev("document.querySelector('#vsGo').click(); true"); await until("/say why this track is switched off/.test(document.querySelector('#vsWhy')?.textContent || '')");
+    await ev("document.querySelector('#muWhy').value = 'a preview file'; document.querySelector('#vsGo').click(); true"); await until("document.querySelector('#muBlock [data-track][data-state=\"off\"] [data-why]')?.textContent === 'Off: a preview file.'");
+    await ev(`muStart(${JSON.stringify(id["Fast One"])}); true`); assert.equal(await ev("document.querySelector('#muAt').value"), "0:06");
+    await ev("document.querySelector('#muAt').value = 'later'; document.querySelector('#vsGo').click(); true"); assert.match(await ev("document.querySelector('#vsWhy').textContent"), /minutes and seconds, like 1:20/);
+    await ev("document.querySelector('#muAt').value = '0:05'; document.querySelector('#vsGo').click(); true"); await until("/plays from 0:05 · your start/.test(document.querySelector('#muBlock').textContent)");
+    // No track ready: said where the list is.
+    await M(`/${id["Fast One"]}`, { method: "PUT", body: { off: true, reason: "x" } }); await ev("muLoad().then(() => { paintScripts(); return true; })");
+    assert.match(await ev("document.querySelector('#muNone')?.textContent || ''"), /No track is ready, so white-paper videos are made without music until one is/);
+    // Pick Ads names the track under a white-paper video.
+    assert.match(await ev("(() => { const src = String(paintStage); return /id=\\\"rvMusic\\\"/.test(src) && /no music under it/.test(src) ? 'ok' : src.slice(0, 80); })()"), /ok/);
+  } finally { rmSync(join(lib, "music"), { recursive: true, force: true }); }
 });

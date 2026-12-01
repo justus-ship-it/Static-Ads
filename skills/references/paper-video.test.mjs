@@ -11,6 +11,7 @@ import { SHEETS, SHEET_WORDS, SHEET_SECONDS, MIN_HOLD, DROP_KEEP, SHEET_FADE, LA
 import { addScript, readScripts, setFacts, fillLine, clipStore, setAside, keepTake, durationOf, hasFfmpeg, LIVE, USD_PER_SECOND, USD_PER_IMAGE, videosProblems, videoCount, videoKinds, spokenCount, paperCount } from "./presenter-video.mjs";
 import { PROFILE_STARTER } from "./client-config.mjs";
 import { launchBrowser } from "./render-composites.mjs";
+import { loudnessOf, gainFor, CLIP as MUSIC_CLIP } from "./video-music.mjs";
 
 // The shared library (the closing line, the plain words) is never the real one in a test.
 process.env.VIDEO_LIBRARY_DIR = mkdtempSync(join(tmpdir(), "pp-lib-"));
@@ -435,4 +436,26 @@ test("PP9 a coach's paper held too low (2026-11-21, F45 Xinyi: 7 of 7 pictures h
   const { videoImageCap } = await import("./plan-offer-batch.mjs");
   assert.equal(videoImageCap({ images: 3, paper: 7 }), 19, "two more image calls for each white-paper video");
   assert.equal(videoImageCap({ images: 3, paper: 0 }), 5);
+});
+
+test("PP10 music under a white-paper video (2026-12-01): given the batch's track, the cut carries it from the track's start in place of the clips' own sound, at the one loudness, and the video says which track; with no track the video is what it was; nothing is filmed again for it", async (t) => {
+  if (!hasFfmpeg()) return t.skip("ffmpeg is not installed");
+  const { d, g, profile, room } = gym(), browser = await launchBrowser();
+  try {
+    const script = addSheetScript(g, { sheets: GOOD, offer: OFFER }, { profile }), out = join(d, "out"), f = fakes({ areas: ["BISHAN"] });
+    const base = { gymDir: g, outDir: out, script, areas: ["BISHAN"], offer: OFFER, room, profile, browser, caps: { seconds: 80, images: 2 }, models: f.models };
+    const plain = await makePaperVideos(base);
+    assert.equal("music" in plain.videos[0], false, "no track given: no music, as before");
+    const hum = loudnessOf(plain.videos[0].file, 1, 6), seconds = plain.videos[0].seconds;
+    // A track: four quiet seconds, then a loud beat.
+    const file = join(d, "track.mp3"); ffm(["-f", "lavfi", "-i", "aevalsrc='if(lt(t,4),0.02*sin(2*PI*440*t),0.7*sin(2*PI*70*t)*exp(-9*mod(t-4,0.5))+0.25*sin(2*PI*440*t))':s=44100:d=50", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", file]);
+    const music = { id: "m-0123456789", title: "Fast One", artist: "Some Band", file, start: 4, gain: gainFor(loudnessOf(file, 4, 30)) };
+    const filmed = f.calls.clip.length, r = await makePaperVideos({ ...base, music });
+    assert.equal(f.calls.clip.length, filmed, "the clips on file are reused: only the cut is made again");
+    assert.deepEqual(r.videos[0].music, { id: "m-0123456789", title: "Fast One", artist: "Some Band", from: 4 });
+    assert.ok(Math.abs(r.videos[0].seconds - seconds) < 0.2, "the video is as long as it was");
+    const now = loudnessOf(r.videos[0].file, 1, 6);
+    assert.ok(Math.abs(now.lufs - MUSIC_CLIP.lufs) < 2.5 && Math.abs(now.lufs - hum.lufs) > 1, `the track plays at its one loudness in place of the clips' sound (${now.lufs} LUFS; the hum was ${hum.lufs})`);
+    assert.ok(existsSync(r.videos[0].poster));
+  } finally { await browser.close(); rmSync(d, { recursive: true, force: true }); }
 });

@@ -86,6 +86,7 @@ const IMPORT_SCRIPT = join(REPO_ROOT, "skills", "references", "import-gym.mjs");
 const STORIES_SCRIPT = join(REPO_ROOT, "skills", "references", "make-stories.mjs");
 const REFRESH_SCRIPT = join(REPO_ROOT, "skills", "references", "refresh-scenes.mjs");
 const CLEAN_SCRIPT = join(REPO_ROOT, "skills", "references", "clean-photo.mjs");
+import { syncMusic, adoptMusic, switchTrack as switchMusic, setStart as setMusicStart, musicDir as musicFolder, CLIP as MUSIC_CLIP } from "../skills/references/video-music.mjs";
 const COACH_SCRIPT = join(REPO_ROOT, "skills", "references", "coach-look.mjs");
 const FOOTAGE_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-editor.mjs");
 const FOOTAGE_CUT_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-cut.mjs");
@@ -192,6 +193,7 @@ const RUNNABLE = {
   "footage-read": { label: "Listen to the shoot's files", argv: ({ gym, shoot }) => [FOOTAGE_SCRIPT, "--brand-dir", brandDir(gym), "--shoot", shoot, "--read"] },
   // Stage 2: the video cut from the sheet, with captions. No model is called: ffmpeg, headless Chrome and whisper.cpp on this Mac.
   "footage-cut": { label: "Cut the video from the sheet", argv: ({ gym, shoot }) => [FOOTAGE_CUT_SCRIPT, "--brand-dir", brandDir(gym), "--shoot", shoot] },
+  "music-read": { label: "Listen to the new tracks", argv: () => [MUSIC_SCRIPT, "--read"] },
   "coach-read": { label: "Read the coach videos", argv: ({ gym }) => [COACH_SCRIPT, "--brand-dir", brandDir(gym), "--read"] },
   checksync: { label: "Check skill/command sync", argv: () => ["skills/references/check-sync.mjs"] },
   // Offer-first batches (Step 6). Built from the gym and batch id only; the brief is the file on disk.
@@ -963,7 +965,7 @@ function reviewState(gym, id) {
     const s = storyOf.get(a.folder) || (a.story_file && existsSync(join(out, a.story_file)) ? { file: a.story_file } : null);
     return {
       folder: a.folder, number: Number(a.folder.split("-")[0]), candidate: a.candidate, location: a.location, ratio: a.ratio || batch.ratio || "1x1", format: a.format || null, treatment: a.treatment, style: a.style, palette: a.palette,
-      ...(a.video_file && existsSync(join(out, a.video_file)) ? { video: fileUrl(gym, join(out, a.video_file)), video_seconds: a.video?.seconds ?? null, video_words: a.video?.words || [], video_script: a.video?.script_id || null, video_decide: a.video?.decide || [], video_summary: a.video?.summary || null, video_small: a.video?.small === true, video_kind: ["active", "paper", "real", "testimonial"].includes(a.video?.kind) ? a.video.kind : "presenter", video_title: a.video?.title || null, video_coach: a.video?.coach?.name || null, video_parts: (a.video?.parts || []).map((p) => ({ line: p.line, label: p.label, text: p.text, at: p.at, seconds: p.seconds, takes: (p.takes || []).length, ...(p.move ? { move: p.move } : {}), ...(p.per_area ? { per_area: true } : {}), ...(p.listen ? { listen: p.listen } : {}), ...(p.kept ? { kept: p.kept } : {}), ...(p.again ? { again: true } : {}), ...(p.flag ? { flag: p.flag } : {}) })), video_flags: (a.video?.flags || []).length } : {}),
+      ...(a.video_file && existsSync(join(out, a.video_file)) ? { video: fileUrl(gym, join(out, a.video_file)), video_seconds: a.video?.seconds ?? null, video_words: a.video?.words || [], video_script: a.video?.script_id || null, video_decide: a.video?.decide || [], video_summary: a.video?.summary || null, video_small: a.video?.small === true, video_kind: ["active", "paper", "real", "testimonial"].includes(a.video?.kind) ? a.video.kind : "presenter", video_title: a.video?.title || null, video_coach: a.video?.coach?.name || null, video_music: a.video?.music ? { id: a.video.music.id, title: a.video.music.title, artist: a.video.music.artist } : null, video_parts: (a.video?.parts || []).map((p) => ({ line: p.line, label: p.label, text: p.text, at: p.at, seconds: p.seconds, takes: (p.takes || []).length, ...(p.move ? { move: p.move } : {}), ...(p.per_area ? { per_area: true } : {}), ...(p.listen ? { listen: p.listen } : {}), ...(p.kept ? { kept: p.kept } : {}), ...(p.again ? { again: true } : {}), ...(p.flag ? { flag: p.flag } : {}) })), video_flags: (a.video?.flags || []).length } : {}),
       photos: a.photos, url: fileUrl(gym, join(out, a.file)), story: s ? fileUrl(gym, join(out, s.file)) : null, story_failure: s ? null : storyFail.get(a.folder) || a.story_failure || null, card: a.card || null, notes: notes[a.folder] || null, own: d.ads[a.folder] || null, ...standing(a, d),
     };
   });
@@ -1408,6 +1410,18 @@ function sendFile(res, abs, req = null) {
   res.end(readFileSync(abs));
 }
 
+// ── Music under the white-paper videos (video-music.mjs): one library for every gym, the owner's own tracks ──
+const MUSIC_SCRIPT = join(REPO_ROOT, "skills", "references", "video-music.mjs");
+function musicView() {
+  try { adoptMusic(VIDEO_LIBRARY_DIR); } catch { /* a drop folder that cannot be read is left as it is */ }
+  const dir = musicFolder(VIDEO_LIBRARY_DIR), tracks = syncMusic(VIDEO_LIBRARY_DIR).tracks.filter((t) => !t.missing), state = (t) => (t.off ? "off" : t.clip ? "ready" : "unread");
+  return { folder: dir, seconds: MUSIC_CLIP.seconds,
+    tracks: tracks.map((t) => ({ id: t.id, title: t.title, artist: t.artist, seconds: t.seconds, state: state(t), off: t.off ? { reason: t.off.reason, by: t.off.by, kind: t.off.kind || null } : null, start: t.clip?.start ?? null, yours: t.clip?.by === "owner",
+      heard: t.heard ? { upbeat: t.heard.upbeat, mood: t.heard.mood, vocals: t.heard.vocals, watermark: t.heard.watermark || null } : null, clip: t.clip && existsSync(join(dir, "clips", `${t.id}.m4a`)) ? `/api/library/music/${t.id}/clip` : null })),
+    ready: tracks.filter((t) => state(t) === "ready").length, unread: tracks.filter((t) => state(t) === "unread").length, off: tracks.filter((t) => state(t) === "off").length,
+    reading: [...runs.values()].find((r) => !r.done && r.kind === "music-read")?.id || null };
+}
+
 // ── Routes ───────────────────────────────────────────────────────────────────
 const server = createServer(async (req, res) => {
   // Addressed to this panel, or nothing: a page on another site that re-points its own hostname at
@@ -1800,6 +1814,29 @@ const server = createServer(async (req, res) => {
     }
     if (p === "/api/enums") return json(res, 200, { cta: CTA_ENUM, offerTypes: OFFER_TYPES, priceQualifiers: PRICE_QUALIFIERS, maxLocations: MAX_LOCATIONS });
     if (p === "/api/clients" && req.method === "GET") return json(res, 200, { clients: listClients() });
+    // /api/library/music — the tracks that play under white-paper videos (2026-12-01): one library for every gym. GET the
+    // list (each track's cut, what the listening pass heard, why one is off); GET …/{id}/clip the cut to listen to; PUT
+    // …/{id} { on: true } | { off: true, reason } | { start: seconds } — the owner's word on a track. Reading new tracks
+    // is the run `music-read` (two small check calls a track).
+    if (p === "/api/library/music" && req.method === "GET") return json(res, 200, musicView());
+    {
+      const m = /^\/api\/library\/music\/(m-[0-9a-f]{10})(\/clip)?$/.exec(p);
+      if (m && m[2] && req.method === "GET") {
+        const abs = join(musicFolder(VIDEO_LIBRARY_DIR), "clips", `${m[1]}.m4a`);
+        if (!existsSync(abs)) return json(res, 404, { error: "not found" });
+        const buf = readFileSync(abs); res.writeHead(200, { "content-type": "audio/mp4", "content-length": buf.length, "cache-control": "no-store" }); return res.end(buf);
+      }
+      if (m && !m[2] && req.method === "PUT") {
+        const body = await readBody(req);
+        try {
+          if (body.start != null) setMusicStart(VIDEO_LIBRARY_DIR, m[1], body.start);
+          else if (body.on === true) switchMusic(VIDEO_LIBRARY_DIR, m[1], { on: true });
+          else if (body.off === true) switchMusic(VIDEO_LIBRARY_DIR, m[1], { on: false, reason: body.reason });
+          else return json(res, 400, { error: "say what to change: on, off with a reason, or the start in seconds" });
+        } catch (e) { return json(res, 400, { error: e.message }); }
+        return json(res, 200, musicView());
+      }
+    }
     // /api/library/survey?gym= — the Ad Library survey from what is on file (no call): how many advertisers run each kind
     // of picture and how many kept one running 90 days or more; for the gym, each kind with whether it has run it.
     if (p === "/api/library/survey" && req.method === "GET") {
@@ -2987,6 +3024,14 @@ const server = createServer(async (req, res) => {
         if (!hasFfmpeg()) return json(res, 409, { error: "cutting needs ffmpeg on this machine: run `brew install ffmpeg` once in Terminal" });
         if (!view.sheet.can_cut) return json(res, 400, { error: view.sheet.unread ? "listen to every file first: the sheet is not complete" : "the sheet is not ready to cut: every line needs a take (or to be left out), and a voice-only take needs footage under it" });
         const run = startRun(kind, { gym: body.gym, shoot: body.shoot });
+        return json(res, 200, { id: run.id, label: run.label });
+      }
+      if (kind === "music-read") {
+        const view = musicView();
+        if (view.reading) return json(res, 409, { error: "the tracks are being listened to now: wait for it to end" });
+        if (!view.unread) return json(res, 400, { error: view.tracks.length ? "every track in the folder has been listened to already: nothing to do" : "put the tracks in the music folder first" });
+        if (body.confirm?.unread !== view.unread) return json(res, 409, { error: "the folder changed since you looked: look again and confirm what it says now", unread: view.unread });
+        const run = startRun(kind, {});
         return json(res, 200, { id: run.id, label: run.label });
       }
       if (kind === "coach-read") {

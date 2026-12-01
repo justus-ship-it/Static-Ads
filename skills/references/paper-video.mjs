@@ -46,6 +46,7 @@ import { launchBrowser, isWholeCountry } from "./render-composites.mjs";
 import { onAdProblems } from "./cards.mjs";
 import { COPY_MODEL, plainDashes, gymLanguage } from "./draft-copy.mjs";
 import { wordingRule, nameInAds } from "./client-config.mjs";
+import { layMusic } from "./video-music.mjs";
 import { themeOf, themeRule, readScripts, writeScripts, coachStore, stillFault, stillWhy, presenterOf, presenterWords, realModels, closingLine, closingFor, endsWithClosing, closingAlone, plainWords, hardWords, PLAIN_RULE, FIRST_PERSON, FIRST_PERSON_ZH, isZh, units, zhForm, TAP, IDEAL_BODY, countryNamed, factsFor, painsFor, painSources, fillLine, wordCount, videoLibraryDir, clipStore, asideOf, ownerKeptClip, durationOf, hasFfmpeg, letteringOf, LIVE, USD_PER_SECOND, USD_PER_IMAGE } from "./presenter-video.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -610,7 +611,7 @@ function joinSheets({ clips, out, fade = SHEET_FADE }) {
  * script_id, kind: "paper", file, poster, seconds, words, parts, flags?, notes } | { area, failed }], spent, tally }.
  * `caps { seconds, images }` are never passed: a call that would pass one is not made.
  */
-export async function makePaperVideos({ gymDir, outDir, script, areas, offer, room, profile = readJson(join(gymDir, "gym-profile.json")) || {}, caps = { seconds: 80, images: 2 }, spent = { seconds: 0, images: 0, checks: 0 }, takes = 2, models = paperModels(profile), browser = null, closing = closingLine(), coach = null, store = coach ? coachStore(gymDir, script.id, coach) : clipStore(gymDir, script.id), log = () => {}, onProgress = () => {} }) {
+export async function makePaperVideos({ gymDir, outDir, script, areas, offer, room, music = null, profile = readJson(join(gymDir, "gym-profile.json")) || {}, caps = { seconds: 80, images: 2 }, spent = { seconds: 0, images: 0, checks: 0 }, takes = 2, models = paperModels(profile), browser = null, closing = closingLine(), coach = null, store = coach ? coachStore(gymDir, script.id, coach) : clipStore(gymDir, script.id), log = () => {}, onProgress = () => {} }) {
   // A real coach (coach-look.mjs → coachForVideo) in place of the invented presenter: the one picture is re-made from two real pictures of them.
   if (coach && !coach.refs?.length) throw new Error(`${coach.name} has no starting picture: nothing is filmed`);
   // The room of a coach's re-made picture is the gym's own room photo when the batch has one (cleaned of words), with the coach's two real pictures for the person.
@@ -729,10 +730,12 @@ export async function makePaperVideos({ gymDir, outDir, script, areas, offer, ro
         cuts.push({ file: s.file, to: round(to) }); starts.push(round(at)); at += cuts[i].to - (sheets.length > 1 ? SHEET_FADE : 0);
       }
       const file = joinSheets({ clips: cuts, out: join(outDir, `${script.id}${coach ? `--${coach.key}` : ""}-${slug(area)}.mp4`) });
+      // Music (video-music.mjs): the batch's track for this script, from its upbeat stretch, in place of the room's hum. The picture is not encoded again.
+      const sound = music ? layMusic({ video: file, music }) : null;
       const poster = file.replace(/\.mp4$/, ".jpg"); ff(["-ss", "0.8", "-i", file, "-frames:v", "1", "-q:v", "3", poster]);
       const parts = sheets.map((s, i) => ({ line: i + 1, label: label(i), text: s.text, clip: basename(s.file), takes: s.all, seconds: s.seconds, at: starts[i], ...(s.per_area ? { per_area: true } : {}), ...(s.kept ? { kept: s.kept } : {}), ...(s.passed ? {} : { flag: { why: s.why, kind: s.kind } }) }));
       const flags = parts.filter((p) => p.flag).map((p) => ({ line: p.line, label: p.label, why: p.flag.why, kind: p.flag.kind }));
-      videos.push({ area, script_id: script.id, kind: "paper", ...who, style: null, pain: null, file, poster, seconds: round(durationOf(file), 10), lines: sheets, words: sheets.map((s) => s.text), parts, ...(flags.length ? { flags } : {}),
+      videos.push({ area, script_id: script.id, kind: "paper", ...who, ...(sound ? { music: sound } : {}), style: null, pain: null, file, poster, seconds: round(durationOf(file), 10), lines: sheets, words: sheets.map((s) => s.text), parts, ...(flags.length ? { flags } : {}),
         notes: [...new Set([...sheets.flatMap((s) => s.faults || []), ...sheets.flatMap((s) => s.marks || []), ...parts.filter((p) => p.kept).map((p) => `${p.label} kept on your word (${p.kept})`)])] });
     }
     // What this call filmed, and what became of it: in a video, replaced by a retake, failed its check, or waiting on a video that could not be cut.

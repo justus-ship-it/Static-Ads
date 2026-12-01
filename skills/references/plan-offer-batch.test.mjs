@@ -1242,6 +1242,17 @@ test("B18 white-paper videos in a batch (2026-11-15): the third count — a brie
     assert.deepEqual((({ seconds, reused, images }) => [seconds, reused, images])(videoPlan(dir, brief)), [0, 28, 0]);
     await runBatch({ brandDir: dir, brief, deps: { ...fakes([]), browser, videoModels }, log: () => {} });
     assert.deepEqual([made.image, made.clip.length], [1, 7]);
+    // Music (2026-12-01): the library had no track, so the video was made without one, and said so.
+    assert.ok(logs.some((m) => /no music: the music library has no track ready/.test(m)));
+    assert.deepEqual([ad.video.music, existsSync(join(r.out, "video-music.json"))], [undefined, false]);
+    // A track that has been read: the next run cuts it under the video and the batch keeps the choice; nothing is filmed for it.
+    const { musicDir, syncMusic } = await import("./video-music.mjs"), mdir = musicDir(process.env.VIDEO_LIBRARY_DIR); mkdirSync(mdir, { recursive: true });
+    ffm(["-f", "lavfi", "-i", "aevalsrc='0.6*sin(2*PI*70*t)*exp(-9*mod(t,0.5))+0.2*sin(2*PI*440*t)':s=44100:d=50", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", join(mdir, "Some Band - Fast One.mp3")]);
+    const lib = syncMusic(process.env.VIDEO_LIBRARY_DIR); lib.tracks[0].clip = { start: 2, gain: -4 }; writeFileSync(join(mdir, "music.json"), JSON.stringify(lib));
+    const logs2 = [], r2 = await runBatch({ brandDir: dir, brief, deps: { ...fakes([]), browser, videoModels }, log: (m) => logs2.push(m) });
+    const ad2 = JSON.parse(readFileSync(join(r2.out, "batch.json"), "utf-8")).ads[0], picks = JSON.parse(readFileSync(join(r2.out, "video-music.json"), "utf-8")).picks;
+    assert.ok(logs2.some((m) => /music: Fast One — Some Band/.test(m)), logs2.join("\n"));
+    assert.deepEqual([ad2.video.music, Object.keys(picks), picks[script.id].id, made.clip.length], [{ id: lib.tracks[0].id, title: "Fast One", artist: "Some Band", from: 2 }, [script.id], lib.tracks[0].id, 7]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
