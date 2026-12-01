@@ -96,6 +96,7 @@ import { tmpdir } from "os";
 import { execFileSync, spawnSync } from "child_process";
 import { loadGeminiKey, generateImage } from "./generate_ads_gemini.mjs";
 import { whenGeminiFree, isRefusal } from "./gemini-busy.mjs";
+import { bedMusic } from "./video-music.mjs";
 import { callVision, CHECK_MODEL } from "./check-visual.mjs";
 import { imageModelFor, countryRules, profileCountry, titleCase, PRESENTER_GENDERS, presenterProblems, captionAccentOf, wordingHits, wordingWhy, wordingRule, nameInAds, sayInstead } from "./client-config.mjs";
 import { launchBrowser, isWholeCountry, hasCJK } from "./render-composites.mjs";
@@ -1975,7 +1976,7 @@ export function keepTake(store, name, why = "") {
  * `spent` may be passed in (a batch's running count) and is added to; `caps { seconds, images }` are never passed:
  * a call that would pass one is not made, and the videos that needed it are refused with that as the reason.
  */
-export async function makePresenterVideos({ gymDir, outDir, script, areas, offer, audience = null, room, profile = readJson(join(gymDir, "gym-profile.json")) || {}, caps = { seconds: 120, images: 6 }, spent = { seconds: 0, images: 0, checks: 0 }, takes = 2, models = realModels(profile), browser = null, closing = closingLine(), coach = null, store = coach ? coachStore(gymDir, script.id, coach) : clipStore(gymDir, script.id), legacy = [join(outDir, script.id)], saidList = saidAs(), kind = "presenter", log = () => {}, onProgress = () => {} }) {
+export async function makePresenterVideos({ gymDir, outDir, script, areas, offer, audience = null, music = null, room, profile = readJson(join(gymDir, "gym-profile.json")) || {}, caps = { seconds: 120, images: 6 }, spent = { seconds: 0, images: 0, checks: 0 }, takes = 2, models = realModels(profile), browser = null, closing = closingLine(), coach = null, store = coach ? coachStore(gymDir, script.id, coach) : clipStore(gymDir, script.id), legacy = [join(outDir, script.id)], saidList = saidAs(), kind = "presenter", log = () => {}, onProgress = () => {} }) {
   // A real coach (coach-look.mjs → coachForVideo: consent on file, pictures cut from real frames) in place of the invented presenter.
   if (coach && !coach.starts?.length) throw new Error(`${coach.name} has no starting picture: nothing is filmed`);
   const roomPhoto = coach && room && existsSync(room) ? room : null;
@@ -2257,11 +2258,13 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
       const outside = blocks.filter((b) => !inLive(b));
       if (outside.length) { videos.push({ area, script_id: script.id, ...who, lines, failed: `the words do not fit Meta's live area: "${outside[0].text}"` }); continue; }
       const file = assemble({ clips: seq, overlays, out: join(outDir, `${script.id}${coach ? `--${coach.key}` : ""}-${slug(area)}.mp4`) });
+      // Music under the voice (video-music.mjs): the batch's track for this script, quiet beneath the words and pressed down while they are said.
+      const sound = music ? bedMusic({ video: file, music }) : null;
       const poster = file.replace(/\.mp4$/, ".jpg"); ff(["-ss", "0.8", "-i", file, "-frames:v", "1", "-q:v", "3", poster]);
       // Every line of the cut, for the owner's screen: where it starts, the take in it, the takes on file, what a fresh take costs, a word to listen for, and — where no take passed — why.
       const parts = lines.map((l, i) => ({ line: i + 1, label: label(i), text: l.line, clip: basename(l.file), takes: l.all, seconds: l.seconds, at: starts[i], ...(l.move ? { move: moveLabel(l.move) } : {}), ...(l.per_area ? { per_area: true } : {}), ...(saidIn(l.line, saidList).length ? { listen: saidIn(l.line, saidList).map((x) => ({ word: x.word, say: x.say })) } : {}), ...(l.kept ? { kept: l.kept } : {}), ...(l.passed ? {} : { flag: { why: l.why, kind: l.kind } }) }));
       const flags = parts.filter((p) => p.flag).map((p) => ({ line: p.line, label: p.label, why: p.flag.why, kind: p.flag.kind }));
-      videos.push({ area, script_id: script.id, kind, ...who, ...(kind === "active" ? { moves: parts.filter((p) => p.move).map((p) => ({ line: p.line, move: p.move })) } : {}), style: script.style?.name || null, pain: script.pain || null, file, poster, seconds: Math.round(durationOf(file) * 10) / 10, lines, words: lines.map((l) => l.line), parts, ...(flags.length ? { flags } : {}),
+      videos.push({ area, script_id: script.id, kind, ...who, ...(sound ? { music: sound } : {}), ...(kind === "active" ? { moves: parts.filter((p) => p.move).map((p) => ({ line: p.line, move: p.move })) } : {}), style: script.style?.name || null, pain: script.pain || null, file, poster, seconds: Math.round(durationOf(file) * 10) / 10, lines, words: lines.map((l) => l.line), parts, ...(flags.length ? { flags } : {}),
         notes: [...new Set([...lines.flatMap((l) => l.check?.faults || []), ...lines.flatMap((l) => l.marks || []), ...parts.filter((p) => p.kept).map((p) => `${p.label} kept on your word (${p.kept})`)])] });
     }
     // What this call filmed, and what became of it: in a video, replaced by a retake, failed its check, or waiting on a video that could not be cut.

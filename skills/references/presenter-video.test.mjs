@@ -1288,3 +1288,19 @@ test("PV22 a move filmed once for a coach is used again in the coach's other scr
     assert.equal(movedElsewhere(g, storeC, { ...coach, key: "sam" }, squat), null); assert.equal(movedElsewhere(g, storeC, null, squat), null);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+test("PV23 music under a spoken video (2026-12-01): given the batch's track, a talking video's cut carries it quietly under the voice and says which track; with none it is as it was; a gym may switch it off", async (t) => {
+  if (!hasFfmpeg()) return t.skip("ffmpeg is not installed");
+  const { musicUnderVoice, validateProfile } = await import("./client-config.mjs");
+  assert.deepEqual([musicUnderVoice({}), musicUnderVoice({ creative_defaults: { music_under_voice: false } }), musicUnderVoice({ creative_defaults: { music_under_voice: true } })], [true, false, true]);
+  const { d, g, profile, room } = gym();
+  try {
+    assert.ok(validateProfile({ ...profile, creative_defaults: { ...profile.creative_defaults, music_under_voice: "yes" } }).errors.includes("creative_defaults.music_under_voice must be true or false"));
+    const script = addScript(g, { lines: GOOD, offer: OFFER }, { profile }), F = fakes();
+    const base = { gymDir: g, outDir: join(g, "o"), script, areas: ["BISHAN"], offer: OFFER, room, profile, caps: { seconds: 120, images: 6 }, takes: 2, models: F.models };
+    const plainRun = await makePresenterVideos(base); assert.equal("music" in plainRun.videos[0], false);
+    const file = join(d, "track.mp3"); execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.6*sin(2*PI*70*t)*exp(-9*mod(t,0.5))+0.2*sin(2*PI*440*t)':s=44100:d=60", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", file]);
+    const n = F.calls.clip.length, r = await makePresenterVideos({ ...base, music: { id: "m-0123456789", title: "Fast One", artist: "Some Band", file, start: 3, gain: -6 } });
+    assert.deepEqual([r.videos[0].music, F.calls.clip.length - n, Math.abs(r.videos[0].seconds - plainRun.videos[0].seconds) < 0.2], [{ id: "m-0123456789", title: "Fast One", artist: "Some Band", from: 3, under: true }, 0, true], "the track is laid under the cut: nothing is filmed for it");
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});

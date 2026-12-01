@@ -49,6 +49,7 @@ import { videosProblems, videoCount, spokenCount, paperCount, videoKinds, pickSc
 import { pickSheetScripts, paperNeeds, makePaperVideos } from "./paper-video.mjs";
 import { pickCoaches, coachForVideo, readCoaches } from "./coach-look.mjs";
 import { musicFor, trackName } from "./video-music.mjs";
+import { musicUnderVoice } from "./client-config.mjs";
 import { plainGemini } from "./gemini-busy.mjs";
 import { FOOTAGE_NO_RUN } from "./footage-video.mjs";
 import { MERGED, MERGED_NO_RUN } from "./merge-batches.mjs";
@@ -662,9 +663,10 @@ export async function renderBatchVideos(browser, { brandDir, out, brief, profile
     // A script the maker refuses outright (its words break a rule) is a named failure of THIS video: the others are still made and the batch still ends in words.
     const make = async (fn) => { try { return await fn(); } catch (e) { if (!/^this script cannot be made: /.test(e.message)) throw e; return { videos: brief.locations.map((area) => ({ area, script_id: script.id, failed: `${e.message}. Nothing was filmed for it: put the script right on Draft Scenes, then Run again` })), tally: {} }; } };
     // A white-paper video has no voice: it carries a track from the shared music library — the one this gym has used least, kept in the batch so a re-run sounds the same.
-    const musicKey = `${script.id}${coach ? `--${coach.key}` : ""}`, music = kind === "paper" ? musicFor({ gymDir: brandDir, outDir: out, key: musicKey }) : null;
+    const musicKey = `${script.id}${coach ? `--${coach.key}` : ""}`, music = kind === "paper" || musicUnderVoice(profile) ? musicFor({ gymDir: brandDir, outDir: out, key: musicKey }) : null;
     if (kind === "paper") log(music ? `  music: ${trackName(music)}` : "  no music: the music library has no track ready (Draft Scenes → Video scripts → White paper → Music)");
-    const r = kind === "paper" ? await make(() => makePaperVideos({ ...shared, music })) : await make(() => makePresenterVideos({ gymDir: brandDir, outDir: join(out, "videos"), script, areas: brief.locations, offer: brief.offer, audience, room, profile, kind, ...(coach ? { coach } : {}), caps: { seconds: plan.allow, images: videoImageCap(plan) }, spent, takes: plan.takes, browser, legacy: videoFolders(brandDir, script.id, brief.batch_id), ...(models ? { models } : {}),
+    else if (music) log(`  music under the voice: ${trackName(music)}`);
+    const r = kind === "paper" ? await make(() => makePaperVideos({ ...shared, music })) : await make(() => makePresenterVideos({ gymDir: brandDir, outDir: join(out, "videos"), script, areas: brief.locations, offer: brief.offer, audience, music, room, profile, kind, ...(coach ? { coach } : {}), caps: { seconds: plan.allow, images: videoImageCap(plan) }, spent, takes: plan.takes, browser, legacy: videoFolders(brandDir, script.id, brief.batch_id), ...(models ? { models } : {}),
       log: (m) => log(`  ${m}`), onProgress: (p) => { save(); prog?.set({ stage: "videos", video: { id, script: script.id, ...p }, video_seconds: before.seconds + spent.seconds, video_max_seconds: plan.max_seconds }); } }));
     save();
     for (const k of Object.keys(tally)) tally[k] += r.tally?.[k] || 0;

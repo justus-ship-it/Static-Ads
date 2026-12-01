@@ -325,6 +325,22 @@ export function layMusic({ video, music }) {
   return { id: music.id, title: music.title, artist: music.artist, from: music.start };
 }
 
+// ── under a voice ────────────────────────────────────────────────────────────
+/**
+ * Music UNDER a spoken video (2026-12-01, the owner's "go for all": talking and exercise videos): the track plays
+ * quietly beneath the voice — `BED.under` dB below its white-paper loudness when nobody speaks (a move done in
+ * silence, the gap between two lines) and pressed down further while someone does (`sidechaincompress`, keyed by the
+ * video's own sound), so the words stay clear. The video's sound is kept; the picture is copied. `video` is replaced.
+ */
+export const BED = { under: 12, threshold: 0.02, ratio: 6, attack: 20, release: 350 };
+export function bedMusic({ video, music }) {
+  const seconds = durationOf(video), tmp = video.replace(/\.mp4$/, ".music.mp4");
+  const chain = `[1:a]${musicFilter(music.start, seconds, round((music.gain ?? 0) - BED.under, 10), true)}[m];[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit[v][k];[m][k]sidechaincompress=threshold=${BED.threshold}:ratio=${BED.ratio}:attack=${BED.attack}:release=${BED.release}[d];[v][d]amix=inputs=2:duration=first:normalize=0,alimiter=limit=${round(10 ** (CLIP.peak / 20), 1000)}:level=false[a]`;
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", video, "-i", music.file, "-filter_complex", chain, "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-t", String(round(seconds, 1000)), "-movflags", "+faststart", tmp]);
+  renameSync(tmp, video);
+  return { id: music.id, title: music.title, artist: music.artist, from: music.start, under: true };
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────────
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values: a } = parseArgs({ options: { list: { type: "boolean" }, read: { type: "boolean" }, again: { type: "boolean" }, "no-listen": { type: "boolean" }, off: { type: "string" }, on: { type: "string" }, reason: { type: "string" }, start: { type: "string" }, at: { type: "string" } } });

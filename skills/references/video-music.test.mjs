@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { CLIP, DROP_DIRS, PICKS_FILE, musicDir, namesFrom, adoptMusic, syncMusic, readLibrary, usable, liveTracks, unreadTracks, trackName, pickStarts, startsOf, loudnessOf, gainFor, readMusic, switchTrack, setStart, musicUsed, pickTrack, musicFor, setPick, layMusic, beatTimes, onBeatCut, beatsFor } from "./video-music.mjs";
+import { CLIP, DROP_DIRS, PICKS_FILE, musicDir, namesFrom, adoptMusic, syncMusic, readLibrary, usable, liveTracks, unreadTracks, trackName, pickStarts, startsOf, loudnessOf, gainFor, readMusic, switchTrack, setStart, musicUsed, pickTrack, musicFor, setPick, layMusic, beatTimes, onBeatCut, beatsFor, bedMusic, BED } from "./video-music.mjs";
 
 const ffmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const ffm = (args) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
@@ -165,4 +165,23 @@ test("VM5 the sheets change on the beat (2026-12-01): the beats of a track's cut
   assert.deepEqual(onBeatCut({ at: 2.875, to: 3.3, lo: 3.0, hi: 3.9, fade: 0.25, beats }), { to: 3.25, beat: 6 }, "the next clip starts where the last ended, less the fade");
   assert.deepEqual(onBeatCut({ at: 0, to: 3.3, lo: 3.2, hi: 3.3, fade: 0.25, beats }), { to: 3.3, beat: null }, "no beat the clip can be kept to: as it was");
   assert.deepEqual(onBeatCut({ at: 0, to: 3.3, lo: 3.0, hi: 3.9, fade: 0.25, beats: [] }), { to: 3.3, beat: null });
+});
+
+test("VM6 music under a voice (2026-12-01): on a spoken video the track plays quietly beneath the video's own sound — heard where nobody speaks, pressed down while someone does, the voice as loud as it was; the picture is not encoded again", (t) => {
+  if (!ffmpeg) return t.skip("ffmpeg is not installed");
+  const d = mkdtempSync(join(tmpdir(), "vm-bed-"));
+  try {
+    const tr = join(d, "t.mp3"); track(tr, { quiet: 0, seconds: 40 });
+    const music = { id: "m-0123456789", title: "Fast One", artist: "Some Band", file: tr, start: 2, gain: gainFor(loudnessOf(tr, 2, 20)) };
+    // A 12 s video: a "voice" (a steady tone) from 4 s to 9 s, silence before and after.
+    const video = join(d, "v.mp4"); ffm(["-f", "lavfi", "-i", "color=c=gray:s=180x320:r=24:d=12", "-f", "lavfi", "-i", "aevalsrc='if(between(t,4,9),0.25*sin(2*PI*300*t),0)':s=48000:d=12", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", video]);
+    const probe = (f, e) => execFileSync("ffprobe", ["-v", "error", "-show_entries", e, "-of", "csv=p=0", f], { encoding: "utf-8" }).trim();
+    const frames = probe(video, "stream=nb_frames").split("\n")[0], voice0 = loudnessOf(video, 5, 3).lufs;
+    assert.deepEqual(bedMusic({ video, music }), { id: "m-0123456789", title: "Fast One", artist: "Some Band", from: 2, under: true });
+    assert.equal(probe(video, "stream=nb_frames").split("\n")[0], frames, "the picture is the same frames");
+    const quiet = loudnessOf(video, 0.5, 3).lufs, voice = loudnessOf(video, 5, 3).lufs;
+    assert.ok(Math.abs(quiet - (CLIP.lufs - BED.under)) < 4, `where nobody speaks the track is heard, ${BED.under} dB under its full loudness (${quiet} LUFS)`);
+    assert.ok(Math.abs(voice - voice0) < 1.5, `the voice is as loud as it was (${voice0} → ${voice} LUFS): the track is pressed down under it`);
+    assert.ok(voice0 > quiet + 5, "and the voice sits well above the bed");
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });

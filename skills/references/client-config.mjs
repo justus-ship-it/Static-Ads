@@ -454,6 +454,8 @@ export function captionAccentProblems(hex) {
   if (1.05 / (L + 0.05) < 1.3) return ["caption_accent is nearly white: the highlighted word would look like the others"];
   return [];
 }
+/** Music under a gym's spoken videos (talking, with exercises): on unless the gym has switched it off (`creative_defaults.music_under_voice: false`). A white-paper video always has music when a track is ready. */
+export const musicUnderVoice = (profile) => profile?.creative_defaults?.music_under_voice !== false;
 export const captionAccentOf = (profile) => { const h = profile?.creative_defaults?.caption_accent; return typeof h === "string" && !captionAccentProblems(h).length ? h.toUpperCase() : null; };
 export const imageModelFor = (profile) => IMAGE_MODELS[profile?.creative_defaults?.image_model] || IMAGE_MODELS[CREATIVE_DEFAULTS.image_model];
 /** Which colour pairings a gym's ads draw from: the reference catalogue (the loud pairings the
@@ -694,6 +696,7 @@ export function validateProfile(profile, { gymDir = null } = {}) {
       if (cd.look != null && !LOOKS.includes(cd.look)) errors.push(`creative_defaults.look must be one of ${LOOKS.join(", ")}`);
       for (const e of presenterProblems(cd.presenter)) errors.push(`creative_defaults.${e}`);
       for (const e of captionAccentProblems(cd.caption_accent)) errors.push(`creative_defaults.${e}`);
+      if (cd.music_under_voice != null && typeof cd.music_under_voice !== "boolean") errors.push("creative_defaults.music_under_voice must be true or false");
       for (const e of defaultVideosProblems(cd.videos)) errors.push(`creative_defaults.${e}`);
       if (cd.presents != null && !PRESENTS.includes(cd.presents)) errors.push(`creative_defaults.presents must be ${PRESENTS.join(" or ")}`);
       if (cd.format != null && !SCENE_FORMATS[cd.format]) errors.push(`creative_defaults.format must be one of ${Object.keys(SCENE_FORMATS).join(", ")}`);
