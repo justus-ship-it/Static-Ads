@@ -34,7 +34,7 @@ function fakes({ say = (line) => line, people = () => 1, text = () => [], faults
   const calls = { image: [], clip: [], watch: [] }, lineOf = new Map();
   return { calls, models: {
     async image({ out, prompt, refs }) { calls.image.push({ out, prompt, refs }); writeFileSync(out, PNG); },
-    async clip({ out, image, prompt, seconds }) { calls.clip.push({ out, image, prompt, seconds }); lineOf.set(out, prompt.match(/pace: "([^"]+)"/)?.[1] ?? null); // a move's own clip has no line
+    async clip({ out, image, last, prompt, seconds }) { calls.clip.push({ out, image, ...(last ? { last } : {}), prompt, seconds }); lineOf.set(out, prompt.match(/pace: "([^"]+)"/)?.[1] ?? null); // a move's own clip has no line
       execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=gray:s=180x320:r=24:d=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=330:duration=${seconds - QUIET_START - QUIET_END}`, "-af", `adelay=${QUIET_START * 1000}|${QUIET_START * 1000},apad=whole_dur=${seconds}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", String(seconds), out]); },
     async watch(file) { const n = calls.watch.push(file), said = lineOf.get(file), line = said === null ? "" : said; return { spoken: said === null ? "" /* a move's own clip: nobody speaks */ : say(line, n, file), ...(lettering ? { lettering: lettering(line, n) } : { on_screen_text: text(line, n) }), people: people(line, n), lips_match_speech: true, faults: faults(line, n, file), looks_real: 9, ...(moved ? { did_move: moved(line, n, file) } : {}) }; },
   } };
@@ -736,7 +736,7 @@ test("PV12 plain words (2026-11-15, the owner: \"the vocabulary in the video …
 });
 
 test("PV13 the second kind, with exercises (2026-11-15, the owner, with a coach's video — a move in silence, then she stops and talks holding the kit: \"the coach is doing associated exercises too\"; \"agent must pick the moves … common in most gyms and look simple for the user to do. A clean and jerk is too hard … a bench press is not suitable … Russian twists with a plate or kettlebell squats would be highly adaptable\"): the same script filmed move, stop, talk — the agent picks a move for the first and last cut and a hold for the second from the pre-approved list, by the kit the room's own photos show; a move cut is pictured in its start position, asks for the move in silence before the line, is given the seconds for it, is checked for the move, and keeps a second and a half of it in the cut; a brief asks for the two kinds with one total", { skip: !hasFfmpeg() && "ffmpeg is not installed" }, async () => {
-  const { MOVES, KIT, VIDEO_KINDS, MOVE_LEAD, MOVE_KEEP, MOVE_SECONDS, movesFor, moveLabel, kitFor, moveStillPrompt, moveClipPrompt, knownKit, kitPhotos, videosProblems, videoCount, videoKinds, MAX_VIDEOS, CLOSING_LINE } = await import("./presenter-video.mjs");
+  const { MOVES, KIT, VIDEO_KINDS, MOVE_LEAD, MOVE_KEEP, MOVE_TURN, REP_SPEED, moveEndPrompt, judgeForm, formQuestion, endOf, repOf, MOVE_SECONDS, movesFor, moveLabel, kitFor, moveStillPrompt, moveClipPrompt, knownKit, kitPhotos, videosProblems, videoCount, videoKinds, MAX_VIDEOS, CLOSING_LINE } = await import("./presenter-video.mjs");
   const { d, g, profile, room } = gym();
   try {
     // The list he pre-approved: eight moves, three holds; nothing technical, heavy-looking or face-down.
@@ -761,9 +761,9 @@ test("PV13 the second kind, with exercises (2026-11-15, the owner, with a coach'
     assert.match(videosProblems({ presenter: 12, active: 9 })[0], /at most 20 presenter videos in all/); assert.match(videosProblems({ active: MAX_VIDEOS + 1 })[0], /videos\.active must be a whole number from 0 to 20/); assert.match(videosProblems({ walking: 1 })[0], /not a kind of video \(presenter, active, paper\)/);
     // The prompts: the picture is the start of the move; the clip is the move in silence, then the line said in place; a hold is said as it is held.
     const P = presenterOf(profile), twist = { m: M("russian-twist"), k: "plate" }, seat = { m: M("seated"), k: "box" };
-    assert.match(moveStillPrompt({ presenter: P, profile, move: twist, kit: KIT }), /The person is the SAME person as in the first image.*He sits on the gym floor, side-on to the camera.*holding one round black weight plate in both hands.*fills the width of the frame\..*There is no text of any kind/);
+    assert.match(moveStillPrompt({ presenter: P, profile, move: twist, kit: KIT }), /The person is the SAME person as in the first image.*He sits on the gym floor at the START of a Russian twist.*holding one round black weight plate in both hands.*a three-quarter side view.*fills the width of the frame\..*There is no text of any kind/);
     assert.match(moveStillPrompt({ presenter: P, profile, move: seat, kit: ["box"] }), /He sits on a black wooden box.*his hands loosely together/); assert.match(moveStillPrompt({ presenter: P, profile, move: seat, kit: KIT }), /one dumbbell held loosely in one hand/);
-    assert.match(moveClipPrompt({ presenter: P, profile, line: "Hello there.", seconds: 9, move: twist }), /^Bring this photograph to life as 9 seconds of video\. For the first two seconds he says nothing and does two smooth Russian twists: .* Then he stops, holds the plate still against his chest, turns his face to the camera, looks into the lens and says, .*pace: "Hello there\." .*He stays seated on the floor\./);
+    assert.match(moveClipPrompt({ presenter: P, profile, line: "Hello there.", seconds: 9, move: twist }), /^Bring this photograph to life as 9 seconds of video\. For the first two seconds he says nothing and does one slow Russian twist: .* Then he stops, holds the plate still against his chest, turns his face to the camera, looks into the lens and says, .*pace: "Hello there\." .*He stays seated on the floor\./);
     assert.match(moveClipPrompt({ presenter: P, profile, line: "Hello there.", seconds: 9, move: seat }), /The man keeps looking into the camera and says, .*pace: "Hello there\." .*He stays seated and keeps his hands low and still/);
     // Filmed: the room's photos are read once for their kit; the presenter's own picture comes first, then each cut's; a move cut is given the seconds for the move and keeps a second and a half of it.
     const kitRead = [], F1 = fakes({ moved: () => true }); F1.models.kit = async (p) => { kitRead.push(plain(p)); return ["dumbbell", "plate", "box"]; };
@@ -774,38 +774,43 @@ test("PV13 the second kind, with exercises (2026-11-15, the owner, with a coach'
     const mine = movesFor(script, { kit: ["dumbbell", "plate", "box"] }), v = R.videos[0];
     assert.deepEqual([kitRead, knownKit(g, room)], [["room.png"], ["dumbbell", "plate", "box"]]);
     assert.ok(logged.some((m) => m === `with exercises — line 1: ${moveLabel(mine[0])}, then the line · line 2: ${moveLabel(mine[1])} · line 3: ${moveLabel(mine[2])}, then the line`), logged.join("\n"));
-    assert.deepEqual(F1.calls.image.map((c) => c.refs.map(plain)), [["room.png"], ["still-1.jpg", "room.png"], ["still-1.jpg", "room.png"], ["still-1.jpg", "room.png"]], "the presenter's own picture first, from the room; every cut's picture from it and the room");
+    assert.deepEqual(F1.calls.image.map((c) => c.refs.map(plain)), [["room.png"], ["still-1.jpg", "room.png"], ["still-1.jpg", "room.png"], ["still-1.jpg", "room.png"], ["still-3.jpg", "still-1.jpg"], ["still-1.jpg", "still-1.jpg"]], "the presenter's own picture first, from the room; every cut's picture from it and the room; then each move's END picture, from its start picture and the presenter's own");
+    // Proper form (2026-12-01): a move has TWO pictures — its start and its end position in correct form — and the clip is filmed between them.
+    assert.match(F1.calls.image[4].prompt, /^A real photograph taken on a phone, 9:16\. This is the SAME photograph as the first image a moment later: the same person \(the same face, hair, build and clothes\), the same room, the same camera position, framing and light.* Only the body has moved: he is now at /);
+    assert.ok(F1.calls.image[4].prompt.includes(mine[2].m.form.end({ He: "He", he: "he", his: "his" }, mine[2].k)) && /end-3-[0-9a-f]{6}\.jpg$/.test(F1.calls.image[4].out) && F1.calls.image[4].out === endOf(F1.calls.image[3].out));
+    assert.deepEqual([F1.calls.clip.map((c) => !!c.last), F1.calls.clip[0].last, F1.calls.clip[2].last], [[true, false, true, false, false], F1.calls.image[4].out, F1.calls.image[5].out], "the move's clip is given its end picture as the last frame");
     assert.match(F1.calls.image[0].prompt, /standing beside the dumbbell rack/); assert.ok(F1.calls.image[1].prompt.includes(mine[0].m.pose({ He: "He", he: "he", his: "his" }, mine[0].k, (k) => ["dumbbell", "plate", "box"].includes(k))));
     // A move cut is TWO clips (2026-11-16, "Build 3"): the move alone in silence (4 s), then the line as an ordinary talking clip that starts from the move clip's last frame.
-    assert.deepEqual([F1.calls.clip.map((c) => c.seconds), F1.calls.clip.map((c) => /-move-[0-9a-f]{6}\.mp4$/.test(c.out)), F1.calls.clip.map((c) => /\.last\.png$/.test(c.image)), MOVE_SECONDS], [[MOVE_SECONDS, S3, MOVE_SECONDS, S1, S2], [true, false, true, false, false], [false, true, false, true, false], 4]);   // the closing cut first: its move, its line; then the others
-    assert.match(F1.calls.clip[0].prompt, /^Bring this photograph to life as 4 seconds of video\. Nobody speaks at any point: his mouth stays closed and there is no voice\. He does two .* and holds still\./); assert.doesNotMatch(F1.calls.clip[0].prompt, /pace: "/);
-    assert.ok(F1.calls.clip[3].prompt.includes('says, in a warm, natural Singaporean English voice, at an easy conversational pace: "People in Bishan, this one is for you.') && /When the sentence is finished he stops talking/.test(F1.calls.clip[3].prompt) && !/For the first two seconds/.test(F1.calls.clip[3].prompt), F1.calls.clip[3].prompt);   // the closing cut's move and line come first: line 1's talking clip is the fourth
-    assert.equal(F1.calls.clip[1].image, F1.calls.clip[0].out.replace(/\.mp4$/, ".last.png"), "the line starts on the frame the move ended on"); assert.ok(existsSync(F1.calls.clip[1].image));
+    assert.deepEqual([F1.calls.clip.map((c) => c.seconds), F1.calls.clip.map((c) => /-move-[0-9a-f]{6}\.mp4$/.test(c.out)), F1.calls.clip.map((c) => /\.last\.png$/.test(c.image)), MOVE_SECONDS], [[MOVE_SECONDS, S3 + MOVE_TURN, MOVE_SECONDS, S1 + MOVE_TURN, S2], [true, false, true, false, false], [false, true, false, true, false], 3]);   // the closing cut first: its move, its line; then the others
+    assert.match(F1.calls.clip[0].prompt, /^The first image is the START of the movement and the second image is its END\. Film the way from one to the other as 3 seconds of video, ONE slow, controlled movement: he .*, arrives exactly in the position of the second image and holds it still for the last moment\..* Nobody speaks at any point: his mouth stays closed\./); assert.doesNotMatch(F1.calls.clip[0].prompt, /pace: "/);
+    assert.ok(/The man first turns to face the camera and looks into the lens, then says/.test(F1.calls.clip[3].prompt) && F1.calls.clip[3].prompt.includes('says, in a warm, natural Singaporean English voice, at an easy conversational pace: "People in Bishan, this one is for you.') && /When the sentence is finished he stops talking/.test(F1.calls.clip[3].prompt) && !/For the first two seconds/.test(F1.calls.clip[3].prompt), F1.calls.clip[3].prompt);   // the closing cut's move and line come first: line 1's talking clip is the fourth
+    assert.equal(F1.calls.clip[1].image, F1.calls.clip[0].out.replace(/\.mp4$/, ".last.png"), "the line starts on the frame the rep comes back to: the move's own first frame"); assert.ok(existsSync(F1.calls.clip[1].image) && existsSync(repOf(F1.calls.clip[0].out)), "the rep — the way there and the same frames backward — is beside the clip");
     assert.match(F1.calls.clip[4].prompt, /keeps looking into the camera and says/);   // line 2, the one cut with no move, is filmed last
-    assert.ok(logged.some((m) => /^line 1, the move, take 1: 4 s$/.test(m)) && logged.some((m) => /line-1-move-[0-9a-f]{6}\.mp4: .+, done in silence$/.test(m)), logged.join("\n"));
+    assert.ok(logged.some((m) => /^line 1, the move, take 1: 3 s$/.test(m)) && logged.some((m) => /line-1-move-[0-9a-f]{6}\.mp4: .+, in proper form$/.test(m)), logged.join("\n"));
     assert.deepEqual([v.kind, v.failed, v.flags, v.moves, v.parts.map((p) => p.move)], ["active", undefined, undefined, [1, 2, 3].map((n) => ({ line: n, move: moveLabel(mine[n - 1]) })), mine.map(moveLabel)]);
     assert.deepEqual(v.lines.map((l) => l.speech.kept[0]), [0, 1, 2].map(() => Math.round((QUIET_START - LEAD) * 100) / 100), "every line is cut to its voice: the move plays before it, whole, as its own clip");
-    assert.deepEqual([v.parts[0].at, v.parts[0].seconds, v.parts[0].takes.length, Math.abs(v.parts[1].at - (MOVE_SECONDS + (v.lines[0].speech.kept[1] - v.lines[0].speech.kept[0]))) < 0.15, v.parts[1].seconds], [0, MOVE_SECONDS + S1, 2, true, S2], "a move cut's part starts on the move, lists both its clips as takes, and a fresh take of it is the move and the line");
-    assert.deepEqual([R.tally.filmed, R.tally.in_videos, R.tally.failed], [S1 + S2 + S3 + 2 * MOVE_SECONDS, S1 + S2 + S3 + 2 * MOVE_SECONDS, 0]);
-    assert.deepEqual([need0.images, need0.seconds, need0.clips.map((c) => !!c.move)], [4, S1 + S2 + S3 + 2 * MOVE_LEAD, [true, true, true]], "before the first run the plan counts on every kit: the pictures and seconds are the same");
+    assert.deepEqual([v.parts[0].at, v.parts[0].seconds, v.parts[0].takes.length, Math.abs(v.parts[1].at - (2 * MOVE_SECONDS / REP_SPEED + (v.lines[0].speech.kept[1] - v.lines[0].speech.kept[0]))) < 0.2, v.parts[1].seconds], [0, MOVE_SECONDS + S1 + MOVE_TURN, 2, true, S2], "a move cut's part starts on the move, lists both its clips as takes, and a fresh take of it is the move and the line");
+    assert.deepEqual([R.tally.filmed, R.tally.in_videos, R.tally.failed], [S1 + S2 + S3 + 2 * (MOVE_SECONDS + MOVE_TURN), S1 + S2 + S3 + 2 * (MOVE_SECONDS + MOVE_TURN), 0]);
+    assert.deepEqual([need0.images, need0.seconds, need0.clips.map((c) => !!c.move)], [6, S1 + S2 + S3 + 2 * (MOVE_SECONDS + MOVE_TURN), [true, true, true]], "before the first run the plan counts on every kit: the pictures and seconds are the same");
     // On file afterwards: nothing to film, nothing to picture; the same script filmed talking uses the same presenter's picture and films its own clips.
-    const need1 = videoNeeds({ gymDir: g, script, areas: ["BISHAN"], room, profile, kind: "active" }); assert.deepEqual([need1.seconds, need1.images, need1.reused], [0, 0, S1 + S2 + S3 + 2 * MOVE_LEAD]);
+    const need1 = videoNeeds({ gymDir: g, script, areas: ["BISHAN"], room, profile, kind: "active" }); assert.deepEqual([need1.seconds, need1.images, need1.reused], [0, 0, S1 + S2 + S3 + 2 * (MOVE_SECONDS + MOVE_TURN)]);
     const F2 = fakes(); const T = await makePresenterVideos({ gymDir: g, outDir: join(g, "outputs", "b2", "videos"), script, areas: ["BISHAN"], offer: OFFER, room, profile, caps: { seconds: 120, images: 8 }, takes: 2, models: F2.models });
     assert.deepEqual([T.videos[0].kind, T.videos[0].moves, F2.calls.image.length, F2.calls.clip.map((c) => c.seconds)], ["presenter", undefined, 2, [S3, S1, S2]], "its own clips, the words alone; two pictures, the presenter's own being on file");
     assert.ok(F2.calls.image.every((c) => plain(c.refs[0]) === "still-1.jpg"), "one presenter for both kinds of the script");
-    // The check: a move that was not done fails the take; the cut is made all the same, flagged, for the owner to decide.
+    // The check: a move that was not done is never cut in (2026-12-01): the cut is filmed standing instead, and stays so.
     const B = gym(), s2 = addScript(B.g, { lines: GOOD, offer: OFFER }, { profile: B.profile }), F3 = fakes({ moved: (line, n, file) => !/line-1-move-/.test(file) });
     try {
       const X = await makePresenterVideos({ gymDir: B.g, outDir: join(B.g, "outputs", "b1", "videos"), script: s2, areas: ["BISHAN"], offer: OFFER, room: B.room, profile: B.profile, kind: "active", caps: { seconds: 120, images: 8 }, takes: 1, models: F3.models });
-      assert.deepEqual([X.videos[0].flags.length, X.videos[0].flags[0].line, X.videos[0].flags[0].kind], [1, 1, "move"]); assert.match(X.videos[0].flags[0].why, /^the move \(.+\) was not done$/); assert.equal(F3.calls.clip.filter((c) => /line-1-/.test(c.out)).length, 2, "the line is still filmed, once, from the move's last frame");
-      // The move cannot be filmed on its own (refused twice): the cut is filmed the old way, the move and the line in one clip; and a one-clip take that passed stands — a later run films nothing for it.
+      assert.deepEqual([X.videos[0].flags, !!X.videos[0].parts[0].move, X.videos[0].moves.map((m) => m.line)], [undefined, false, [2, 3]]); assert.match(JSON.parse(readFileSync(join(B.g, "video-clips", s2.id, "cut-1-standing.json"), "utf-8")).why, /^the move \(.+\) was not done$/); assert.equal(F3.calls.clip.filter((c) => /line-1-/.test(c.out)).length, 2, "the move once, then the line, standing");
+      assert.ok(/keeps looking into the camera and says/.test(F3.calls.clip.filter((c) => /line-1-/.test(c.out))[1].prompt) && /still-1-[0-9a-f]{6}\.jpg$/.test(F3.calls.clip.filter((c) => /line-1-/.test(c.out))[1].image), "from the presenter's own standing picture");
+      // The move cannot be filmed (refused twice): the cut is filmed standing, and a later run films nothing for it.
       const F4 = fakes({ moved: () => true }), real = F4.models.clip; F4.models.clip = async (o) => { if (/Nobody speaks at any point/.test(o.prompt)) throw new Error("Request blocked due to prohibited content guidelines"); return real(o); };
       const C4 = gym(), s4 = addScript(C4.g, { lines: GOOD, offer: OFFER }, { profile: C4.profile }), lg4 = [], base4 = { gymDir: C4.g, outDir: join(C4.g, "o"), script: s4, areas: ["BISHAN"], offer: OFFER, room: C4.room, profile: C4.profile, kind: "active", caps: { seconds: 200, images: 8 }, takes: 2 };
       const Y = await makePresenterVideos({ ...base4, models: F4.models, log: (m) => lg4.push(m) });
-      assert.deepEqual([Y.videos[0].failed, Y.videos[0].flags, F4.calls.clip.map((c) => c.seconds), /For the first two seconds he says nothing/.test(F4.calls.clip[0].prompt)], [undefined, undefined, [S3 + MOVE_LEAD, S1 + MOVE_LEAD, S2], true]);   // the closing cut first
-      assert.ok(lg4.some((m) => /the move could not be filmed on its own: the cut is filmed the old way/.test(m)), lg4.join("\n"));
+      assert.deepEqual([Y.videos[0].failed, Y.videos[0].flags, F4.calls.clip.map((c) => c.seconds), /For the first two seconds he says nothing/.test(F4.calls.clip[0].prompt)], [undefined, undefined, [S3, S1, S2], false]);   // the closing cut first
+      assert.ok(lg4.some((m) => /its move was refused by Google's video model — filmed standing instead/.test(m)), lg4.join("\n"));
       const F5 = fakes({ moved: () => true }), Z = await makePresenterVideos({ ...base4, models: F5.models });
-      assert.deepEqual([F5.calls.clip.length, F5.calls.image.length, Z.videos[0].flags, videoNeeds({ gymDir: C4.g, script: s4, areas: ["BISHAN"], room: C4.room, profile: C4.profile, kind: "active" }).seconds], [0, 0, undefined, 0], "the one-clip takes that passed stand");
+      assert.deepEqual([F5.calls.clip.length, F5.calls.image.length, Z.videos[0].flags, videoNeeds({ gymDir: C4.g, script: s4, areas: ["BISHAN"], room: C4.room, profile: C4.profile, kind: "active" }).seconds], [0, 0, undefined, 0], "the standing cuts that passed stand");
       rmSync(C4.d, { recursive: true, force: true });
       assert.equal(judgeClip({ spoken: "Hi there", people: 1, lettering: [], faults: [], did_move: false }, "Hi there", { move: seat }).passed, true, "a hold has no move to check");
       assert.equal(judgeClip({ spoken: "Hi there", people: 1, lettering: [], faults: [] }, "Hi there", { move: twist }).passed, true, "a check that does not say is not held against the take");
@@ -996,11 +1001,13 @@ test("PV16 a gym's real coach in place of the invented presenter (2026-11-17, th
     // With exercises: no move or hold that puts the kit over the print; the start position is re-made from the coach's two real pictures and held against the real one.
     const F2 = fakes({ lettering: own, moved: () => true }), sames2 = [];
     F2.models.same = async (start, target) => { sames2.push([plain(start), plain(target)]); return { same_person: true, differences: [], shirt_changed: false, wall_changed: false }; };
-    const R2 = await makePresenterVideos({ gymDir: g, outDir: out, script, areas: ["BISHAN"], offer: OFFER, profile, coach, kind: "active", caps: { seconds: 200, images: 4 }, takes: 2, models: F2.models });
+    const R2 = await makePresenterVideos({ gymDir: g, outDir: out, script, areas: ["BISHAN"], offer: OFFER, profile, coach, kind: "active", caps: { seconds: 200, images: 8 }, takes: 2, models: F2.models });
     assert.ok(R2.videos[0].moves.length >= 2 && !R2.videos[0].moves.some((m) => /Russian twists|goblet|held at the chest/.test(m.move)), JSON.stringify(R2.videos[0].moves));
-    assert.ok(F2.calls.image.length >= 2 && F2.calls.image.every((c) => c.refs.join() === starts.join() && /The person is the SAME real person as in the first and second images: exactly the same face, hair, build and skin, wearing the same clothes \(black T-shirt, black shorts\) — the print on the top exactly as it is in those images: the logo and the words STRONGER THAN YESTERDAY/.test(c.prompt) && /Nothing the coach holds is in front of the print on the top/.test(c.prompt) && /^[^]*The coach (stands|sits)/.test(c.prompt)), F2.calls.image[0]?.prompt);
+    const ends2 = F2.calls.image.filter((c) => /a moment later/.test(c.prompt)), stills2 = F2.calls.image.filter((c) => !/a moment later/.test(c.prompt));
+    assert.ok(ends2.length >= 2 && ends2.every((c) => /still-\d-[0-9a-f]{6}\.jpg$/.test(c.refs[0]) && c.refs[1] === starts[0] && /the same real person \(the same face, hair, build and clothes, the print on the top exactly as it is\)/.test(c.prompt) && /Nothing held is in front of the print on the top/.test(c.prompt)), "a coach's END picture: from the start picture and one real picture of the coach");
+    assert.ok(stills2.length >= 2 && stills2.every((c) => c.refs.join() === starts.join() && /The person is the SAME real person as in the first and second images: exactly the same face, hair, build and skin, wearing the same clothes \(black T-shirt, black shorts\) — the print on the top exactly as it is in those images: the logo and the words STRONGER THAN YESTERDAY/.test(c.prompt) && /Nothing the coach holds is in front of the print on the top/.test(c.prompt) && /^[^]*The coach (stands|sits)/.test(c.prompt)), F2.calls.image[0]?.prompt);
     assert.ok(sames2.some(([a, b]) => a === "video-01-4.2-close.jpg" && /^still-\d\.jpg$/.test(b)), JSON.stringify(sames2));
-    assert.ok(F2.calls.clip.some((c) => /Nobody speaks at any point: the coach's mouth stays closed/.test(c.prompt) && /The coach does two/.test(c.prompt)));
+    assert.ok(F2.calls.clip.some((c) => /Nobody speaks at any point: the coach's mouth stays closed/.test(c.prompt) && /ONE slow, controlled movement: the coach /.test(c.prompt) && !!c.last));
     assert.deepEqual(R2.videos[0].coach, { id: "coach-mei", name: "Mei" });
     // Without a starting picture nothing is filmed.
     await assert.rejects(makePresenterVideos({ gymDir: g, outDir: out, script, areas: ["BISHAN"], offer: OFFER, profile, coach: { ...coach, starts: [] }, models: F.models }), /Mei has no starting picture: nothing is filmed/);
@@ -1019,7 +1026,7 @@ test("PV17 what BFIT's re-make taught (2026-11-18): whatever is written in the r
     assert.equal(judgeClip({ ...seen, coach: true, lettering: [{ text: "FOLLOW US", on: "overlay" }] }, GOOD[1], { profile }).kind, "lettering");
     const mv = { m: MOVES.find((m) => m.id === "deadlift"), k: "kettlebell" }, hold = { m: MOVES.find((m) => m.id === "seated"), k: "bench" }, moved = { did_move: true, spoken: "", people: 1, faults: [], lettering: [{ text: "STRONGER", on: "clothing" }] };
     assert.deepEqual([judgeMove({ ...moved, coach: true }, mv).passed, judgeMove(moved, mv).kind, judgeMove({ ...moved, coach: true, lettering: [{ text: "SALE", on: "overlay" }] }, mv).kind, judgeMove({ ...moved, coach: true, did_move: false }, mv).kind], [true, "lettering", "lettering", "move"]);
-    assert.match(moveQuestion(mv), /did_move: at any point in the clip, does the person do this movement at least ONCE — with a flat back the person pushes their hips back and lowers the kettlebell down past their knees, then stands up tall again\? Once is enough/); assert.equal(moveQuestion(hold), ""); assert.equal(moveQuestion(null), "");
+    assert.match(moveQuestion(mv), /did_move: at any point in the clip, does the person do this movement at least ONCE — the person pushes the hips straight back and lets the chest tip forward with a flat back.*past the knees to the middle of the shins.*\? Once is enough/); assert.equal(moveQuestion(hold), ""); assert.equal(moveQuestion(null), "");
     const fine = { same_person: true, differences: [], shirt_changed: false, wall_changed: false, wall_lettering: [] };
     assert.deepEqual([stillFault(fine), stillFault({ ...fine, wall_changed: true }), stillFault({ ...fine, wall_lettering: ["BE S NG", "BANEY"] }), stillFault({ ...fine, same_person: false }), stillWhy({ ...fine, wall_lettering: ["BE S NG", "BANEY"] }, "Mei")], [null, null, "wallwords", "likeness", "it shows words on a wall (BE S NG, BANEY), which the image model cannot spell"]);
     // ── a run with exercises: the room photo, a picture made again, a refused line filmed standing ──
@@ -1033,10 +1040,10 @@ test("PV17 what BFIT's re-make taught (2026-11-18): whatever is written in the r
     const film = F.models.clip;
     // Google refuses the last line whenever it is asked for from the frame the move ended on.
     F.models.clip = async (a) => { if (/\.last\.png$/.test(a.image) && /now is your time/.test(a.prompt)) { refused.push(plain(a.out)); throw new Error('video failed (400): {"error":{"message":"Request blocked due to prohibited content guidelines","code":"prohibited_content"}}'); } return film(a); };
-    const run = () => makePresenterVideos({ gymDir: g, outDir: out, script, areas: ["BISHAN"], offer: OFFER, profile, coach, room, kind: "active", caps: { seconds: 300, images: 6 }, takes: 2, models: F.models, log: (m) => logs.push(m) });
+    const run = () => makePresenterVideos({ gymDir: g, outDir: out, script, areas: ["BISHAN"], offer: OFFER, profile, coach, room, kind: "active", caps: { seconds: 300, images: 9 }, takes: 2, models: F.models, log: (m) => logs.push(m) });
     const R = await run(), v = R.videos[0], store = join(g, "video-clips", `${script.id}--mei`);
     // The room: the coach's two real pictures, then the gym's own room photo, named as the third image.
-    assert.ok(F.calls.image.length >= 3 && F.calls.image.every((c) => c.refs.join() === [...starts, room].join() && /The room is the gym in the THIRD image — its walls, ceiling, lights, equipment and floor — matched for the room only/.test(c.prompt) && !/NO lettering on any wall is in view/.test(c.prompt)), F.calls.image[0]?.prompt);
+    assert.ok(F.calls.image.length >= 3 && F.calls.image.filter((c) => !/a moment later/.test(c.prompt)).every((c) => c.refs.join() === [...starts, room].join() && /The room is the gym in the THIRD image — its walls, ceiling, lights, equipment and floor — matched for the room only/.test(c.prompt) && !/NO lettering on any wall is in view/.test(c.prompt)), F.calls.image[0]?.prompt);
     // The first re-made picture showed words on a wall: made once more.
     assert.ok(logs.some((l) => /still 1: it shows words on a wall \(BE S NG\), which the image model cannot spell — made once more/.test(l)), logs.join("\n"));
     assert.equal(F.calls.image.filter((c) => plain(c.out) === "still-1.jpg").length, 2);
@@ -1051,7 +1058,7 @@ test("PV17 what BFIT's re-make taught (2026-11-18): whatever is written in the r
     assert.deepEqual([need.seconds, need.images, need.flagged], [0, 0, 0]);
     const clips = F.calls.clip.length, images = F.calls.image.length, asked = refused.length; logs.length = 0;
     const again = await run();
-    assert.deepEqual([F.calls.clip.length - clips, F.calls.image.length - images, refused.length - asked, again.videos[0].failed, logs.some((l) => /line 3: filmed standing, from a real picture/.test(l))], [0, 0, 0, undefined, true], logs.join("\n"));
+    assert.deepEqual([F.calls.clip.length - clips, F.calls.image.length - images, refused.length - asked, again.videos[0].failed, logs.some((l) => /line 3: filmed standing \(the line was refused by Google's video model twice from the frame its move ended on\)/.test(l))], [0, 0, 0, undefined, true], logs.join("\n"));
     assert.ok(readdirSync(store).some((f) => /^line-3-move-/.test(f)), "the move's clip is kept on file, unused");
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
@@ -1180,4 +1187,72 @@ test("PV20 a new batch films the scripts not filmed yet (2026-11-22: a gym's sec
     assert.deepEqual(spick({ count: 1, seed: "a", pin: [sids[0]] }), [sids[0]]);
     assert.throws(() => spick({ count: 1, pin: ["p-000000aaaa"] }), /the batch names white-paper script p-000000aaaa, which is not kept and ready/);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("PV21 proper form (2026-12-01, the owner: \"every single one of the exercises … are poorly done\"): a move has a form sheet — a start, an end position, the way there and what must be true at the end; the END picture is checked before anything is filmed (wrong: made once more with what was wrong said; wrong again: the cut is filmed standing); the clip's own last frame is checked too (a take out of form is filmed again; out of form twice: standing, never cut in flagged); a move taken off the list is never picked", async (t) => {
+  if (!hasFfmpeg()) return t.skip("ffmpeg is not installed");
+  const { MOVES, KIT, MOVE_SECONDS, MOVE_TURN, CLOSING_LINE, movesFor, moveLabel, moveEndPrompt, moveDownPrompt, moveOnlyPrompt, judgeForm, formQuestion, formChecks, judgeMove, endOf, repOf } = await import("./presenter-video.mjs");
+  const M = (id) => MOVES.find((m) => m.id === id), g3 = { He: "She", he: "she", his: "her" };
+  // Every move has a form sheet; a hold has none. Two moves are off the agent's list since the grading run (the picture model could not show them in proper form).
+  assert.deepEqual(MOVES.filter((m) => m.off).map((m) => m.id), ["shoulder-press", "step-up"]);
+  assert.deepEqual(MOVES.filter((m) => m.kind === "move").map((m) => [m.id, ["side", "front", "floor"].includes(m.form.view), m.form.checks(m.kit[0] || "").length >= 3]), ["russian-twist", "goblet-squat", "shoulder-press", "bicep-curl", "deadlift", "reverse-lunge", "step-up", "squat"].map((id) => [id, true, true]));
+  assert.ok(MOVES.filter((m) => m.kind === "hold").every((m) => !m.form));
+  const squat = { m: M("squat"), k: "" }, dead = { m: M("deadlift"), k: "dumbbell" }, lunge = { m: M("reverse-lunge"), k: "dumbbell" };
+  assert.match(squat.m.pose(g3, ""), /^She stands tall on the open floor at the START of a bodyweight squat: .* a three-quarter side view, so the bend of the hips and knees is seen from the side\. The whole body, from head to feet, is in the frame/);
+  assert.match(M("shoulder-press").pose(g3, "dumbbell"), /facing her squarely\. Framed from head to knees, with clear space above the head for the weights to go up/);
+  assert.match(dead.m.form.end(g3, "dumbbell"), /the hands and the dumbbells are down at the MIDDLE OF THE SHINS .* a full hand's length LOWER than the knees .* Compared with the first image the dumbbells are much lower: below the knees/);
+  assert.deepEqual(lunge.m.form.checks("dumbbell"), ["the back knee is close to the floor (no more than a hand's width above it)", "the front thigh is about level with the floor", "the body is upright, not leaning forward"]);
+  // The check is asked what it SEES, on a scale, and the code decides what is proper form (asked yes or no it refused a quarter squat and a parallel one alike).
+  assert.deepEqual(formChecks(squat).map((c) => [c.ask, c.options.length, c.ok]), [["How low are the hips", 4, [2, 3]], ["The heels", 2, [0]], ["The back", 2, [0]]]);
+  assert.deepEqual(formChecks(dead)[0], { ask: "Where the dumbbells are", options: ["at the thighs, above the knees", "level with the knees", "just below the knees", "at the middle of the shins or lower"], ok: [2, 3] });
+  assert.match(formQuestion(squat), /say what you see — do not judge it, describe it\..*\n1\. How low are the hips: 0 = well above the knees \(a shallow or quarter squat\); 1 = a little above the knees \(not quite down\); 2 = about level with the knees \(the thighs about level with the floor\); 3 = below the knees\n2\. The heels: 0 = both flat on the floor; 1 = a heel is lifted off the floor\n3\. The back: 0 = straight and long; 1 = clearly rounded\nfacing_same: /);
+  const ok = { answers: [2, 0, 0], facing_same: true, kit_ok: true };
+  assert.deepEqual([judgeForm(ok, squat).ok, judgeForm({ ...ok, answers: [3, 0, 0] }, squat).ok, judgeForm({ ...ok, answers: [1, 0, 0] }, squat).why, judgeForm({ ...ok, answers: [0, 0, 0] }, squat).ok, judgeForm({ ...ok, answers: [2, 0] }, squat).ok, judgeForm({ ...ok, facing_same: false }, squat).wrong, judgeForm({ ...ok, kit_ok: false }, squat).ok],
+    [true, true, "how low are the hips: a little above the knees (not quite down) — it must be: below the knees", false, false, ["the person turned, or the camera moved, between the two pictures"], false]);
+  const P = { gender: "woman", age: 30 };
+  assert.match(moveEndPrompt({ presenter: P, move: squat, wrong: ["the heels: a heel is lifted off the floor — it must be: both flat on the floor"] }), /she is now at the BOTTOM of a full squat: .* A first try at this picture was wrong — the heels: a heel is lifted off the floor — it must be: both flat on the floor — so make sure of exactly that this time\.$/);
+  assert.doesNotMatch(moveEndPrompt({ presenter: P, move: squat }), /first try/);
+  assert.equal(moveOnlyPrompt({ presenter: P, move: squat }), moveDownPrompt({ presenter: P, move: squat }));
+  // The move's clip judged: out of form at its end is its own kind of failure; a clip not yet checked for form is not held against the take.
+  const moved = { did_move: true, spoken: "", people: 1, faults: [], lettering: [] };
+  assert.deepEqual([judgeMove({ ...moved, form: ok }, squat).passed, judgeMove({ ...moved, form: { ...ok, answers: [0, 0, 0] } }, squat).kind, judgeMove(moved, squat).passed], [true, "form", true]);
+  assert.match(judgeMove({ ...moved, form: { ...ok, answers: [0, 0, 0] } }, squat).why, /^bodyweight squats: not in proper form at its end position \(how low are the hips: well above the knees/);
+  // A move taken off the list is never the agent's pick.
+  const script0 = { id: "v-x", lines: GOOD };
+  const pick = movesFor(script0, { kit: KIT, closing: CLOSING_LINE }).filter((p) => p?.m.kind === "move").map((p) => p.m.id);
+  try { for (const id of pick) M(id).off = "not right on the owner's eye"; assert.ok(movesFor(script0, { kit: KIT, closing: CLOSING_LINE }).filter((p) => p?.m.kind === "move").every((p) => !pick.includes(p.m.id))); } finally { for (const id of pick) delete M(id).off; }
+  // ── a run: the end picture is wrong once (made again, told what was wrong), then right; the clip's last frame is right ──
+  const A = gym(), sA = addScript(A.g, { lines: GOOD, offer: OFFER }, { profile: A.profile }), FA = fakes({ moved: () => true }), forms = [], logs = [];
+  let endTries = 0; const okFor = (move, bad = false) => ({ answers: formChecks(move).map((c, i) => (bad && i === 0 ? c.options.findIndex((_, n) => !c.ok.includes(n)) : c.ok[0])), facing_same: true, kit_ok: true });
+  FA.models.form = async ({ start, pic, move }) => { forms.push([plain(start), /\.end\.png$/.test(pic) ? "frame" : plain(pic), move.m.id]); return okFor(move, /end-3-[0-9a-f]{6}\.jpg$/.test(pic) && ++endTries === 1); };
+  try {
+    const run = (models) => makePresenterVideos({ gymDir: A.g, outDir: join(A.g, "o"), script: sA, areas: ["BISHAN"], offer: OFFER, room: A.room, profile: A.profile, kind: "active", caps: { seconds: 200, images: 10 }, takes: 2, models, log: (m) => logs.push(m) });
+    const R = await run(FA.models), v = R.videos[0], ends = FA.calls.image.filter((c) => /a moment later/.test(c.prompt));
+    assert.deepEqual([ends.length, /-b\.jpg$/.test(ends[1].out), ends[1].out === endOf(ends[0].refs[0], 1), /A first try at this picture was wrong — .+ — it must be: /.test(ends[1].prompt), /first try/.test(ends[0].prompt)], [3, true, true, true, false], "the closing cut's end picture: wrong, made once more with what was wrong said; line 1's: right the first time");
+    assert.ok(logs.some((m) => /the picture of the end position is not in proper form: .+ — it must be: /.test(m)), logs.join("\n"));
+    assert.deepEqual([v.flags, v.failed, v.moves.length, FA.calls.clip.filter((c) => c.last).map((c) => plain(c.last)), forms.filter((x) => x[1] === "frame").length], [undefined, undefined, 3, ["end-3-b.jpg", "end-1.jpg"], 2], "the clip is filmed to the picture that passed, and its own last frame is checked");
+    assert.ok(FA.calls.clip.filter((c) => c.last).every((c) => existsSync(repOf(c.out)) && Math.abs(durationOf(repOf(c.out)) - 2 * MOVE_SECONDS / 1.2) < 0.3), "the rep: the way there, then the same frames backward, a little faster");
+    assert.equal(R.spent.images, 4 + 3, "the stills, and three end pictures");
+    // A second run: nothing is pictured, filmed or checked again.
+    const n = [FA.calls.image.length, FA.calls.clip.length, forms.length]; await run(FA.models); assert.deepEqual([FA.calls.image.length, FA.calls.clip.length, forms.length], n);
+  } finally { rmSync(A.d, { recursive: true, force: true }); }
+  // ── the end picture wrong every time (three tries): nothing is filmed for the move, the cut is filmed standing and stays so ──
+  const B = gym(), sB = addScript(B.g, { lines: GOOD, offer: OFFER }, { profile: B.profile }), FB = fakes({ moved: () => true }), logsB = [];
+  FB.models.form = async ({ pic, move }) => okFor(move, /end-1-/.test(pic));
+  try {
+    const X = await makePresenterVideos({ gymDir: B.g, outDir: join(B.g, "o"), script: sB, areas: ["BISHAN"], offer: OFFER, room: B.room, profile: B.profile, kind: "active", caps: { seconds: 200, images: 10 }, takes: 2, models: FB.models, log: (m) => logsB.push(m) });
+    const mark = JSON.parse(readFileSync(join(B.g, "video-clips", sB.id, "cut-1-standing.json"), "utf-8"));
+    assert.deepEqual([X.videos[0].flags, X.videos[0].failed, X.videos[0].moves.map((m) => m.line), FB.calls.clip.filter((c) => /line-1-move-/.test(c.out)).length, FB.calls.image.filter((c) => /a moment later/.test(c.prompt) && /end-1-/.test(c.out)).length], [undefined, undefined, [2, 3], 0, 3]);   // three tries at the picture, then the cut goes standing
+    assert.match(mark.why, /^the picture of its end position was not in proper form \(.+ — it must be: /); assert.ok(logsB.some((m) => /line 1: the picture of its end position was not in proper form .* — filmed standing instead/.test(m)), logsB.join("\n"));
+    assert.equal(videoNeeds({ gymDir: B.g, script: sB, areas: ["BISHAN"], room: B.room, profile: B.profile, kind: "active" }).seconds, 0, "on file: the standing cut is what the plan counts");
+  } finally { rmSync(B.d, { recursive: true, force: true }); }
+  // ── the clip's last frame out of form on both takes: the move is not cut in; the line is filmed standing ──
+  const C = gym(), sC = addScript(C.g, { lines: GOOD, offer: OFFER }, { profile: C.profile }), FC = fakes({ moved: () => true }), logsC = [];
+  FC.models.form = async ({ pic, move }) => okFor(move, /line-1-move-.*\.end\.png$/.test(pic));
+  try {
+    const Y = await makePresenterVideos({ gymDir: C.g, outDir: join(C.g, "o"), script: sC, areas: ["BISHAN"], offer: OFFER, room: C.room, profile: C.profile, kind: "active", caps: { seconds: 200, images: 10 }, takes: 2, models: FC.models, log: (m) => logsC.push(m) });
+    assert.deepEqual([Y.videos[0].flags, Y.videos[0].failed, !!Y.videos[0].parts[0].move, FC.calls.clip.filter((c) => /line-1-move-/.test(c.out)).length, existsSync(join(C.g, "video-clips", sC.id, "cut-1-standing.json"))], [undefined, undefined, false, 2, true], "two takes out of form: filmed standing, not flagged");
+    assert.ok(logsC.some((m) => /line-1-move-[0-9a-f]{6}-take2\.mp4: .+: not in proper form at its end position/.test(m)) && logsC.some((m) => /line 1: .+not in proper form at its end position.* — filmed standing instead/.test(m)), logsC.join("\n"));
+    assert.ok(Y.tally.failed >= 2 * MOVE_SECONDS, "what was filmed and not used is counted");
+  } finally { rmSync(C.d, { recursive: true, force: true }); }
 });

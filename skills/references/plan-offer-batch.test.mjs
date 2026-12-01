@@ -1181,7 +1181,7 @@ test("B17 presenter videos with exercises in a batch (2026-11-15): a brief asks 
     assert.deepEqual(validateBrief({ ...brief, videos: { presenter: 12, active: 9 } }, { brandDir: dir }).filter((e) => /video/.test(e)), ["a batch makes at most 20 presenter videos in all, talking, with exercises and white paper together"]);
     const script = addScript(dir, { lines: LINES, offer: brief.offer }, { profile });
     const S = (i) => clipSeconds(fillLine(LINES[i], "BISHAN")), plan = videoPlan(dir, brief);
-    assert.deepEqual([plan.kinds, plan.active, plan.count, plan.seconds, plan.images], [["active"], 1, 1, S(0) + S(1) + S(2) + 2 * MOVE_LEAD, 4]);
+    assert.deepEqual([plan.kinds, plan.active, plan.count, plan.seconds, plan.images], [["active"], 1, 1, S(0) + S(1) + S(2) + 2 * MOVE_LEAD, 6]);   // each move: its clip and the turn before its line (MOVE_LEAD seconds in all), and two pictures — its start and its end position
     assert.deepEqual(videoPlan(dir, { ...brief, videos: { presenter: 1 } }).seconds, S(0) + S(1) + S(2), "the same script filmed talking is the words alone");
     const made = { image: 0, clip: [] }, said = new Map(), logs = [];
     const videoModels = {
@@ -1193,8 +1193,8 @@ test("B17 presenter videos with exercises in a batch (2026-11-15): a brief asks 
     const r = await runBatch({ brandDir: dir, brief, deps: { ...fakes([]), browser, videoModels }, log: (m) => logs.push(m) });
     const batch = JSON.parse(readFileSync(join(r.out, "batch.json"), "utf-8")), ad = batch.ads[0], picks = movesFor(script, { kit: KIT }).map(moveLabel);
     assert.ok(logs.some((m) => /· v01: presenter video with exercises from script /.test(m)), logs.join("\n"));
-    // A move cut is two clips (2026-11-16): the move alone in silence, then the line from its last frame.
-    assert.deepEqual([made.image, made.clip, MOVE_LEAD], [4, [[4, true], [S(2), false], [4, true], [S(0), false], [S(1), false]], 4]);   // the closing cut first (2026-11-22): its move, its line; then the others
+    // A move cut is two clips (2026-11-16): the move alone in silence, then the line. Proper form (2026-12-01): the move is filmed from its start picture to its end picture (3 s), and its line is given a second to turn to the camera.
+    assert.deepEqual([made.image, made.clip, MOVE_LEAD], [6, [[3, true], [S(2) + 1, false], [3, true], [S(0) + 1, false], [S(1), false]], 4]);   // the closing cut first (2026-11-22): its move, its line; then the others
     assert.deepEqual([batch.ads.length, batch.videos, /-exercise-video$/.test(ad.folder), ad.treatment, ad.format, ad.video.kind, ad.video.moves, ad.video.parts.map((p) => p.move)], [1, { presenter: 0, active: 1 }, true, "video-presenter-active", "presenter-video", "active", picks.map((move, i) => ({ line: i + 1, move })), picks]);
     assert.equal(keptAds(r.out)[0].video_kind, "active", "the kind goes on to the publish plan");
   } finally { rmSync(dir, { recursive: true, force: true }); }

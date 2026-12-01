@@ -1211,8 +1211,10 @@ const HEAR_QUESTION = "Listen to this recording of one person speaking. Write do
 export function realModels(profile = {}) {
   return {
     async image({ out, prompt, refs }) { const r = await generateImage(prompt, refs.map((p) => ({ inline_data: { mime_type: mimeOf(p), data: readFileSync(p).toString("base64") } })), { aspectRatio: "9:16", model: imageModelFor(profile) }); writeFileSync(out, r.buffer); },
-    async clip({ out, image, prompt, seconds }) {
-      const r = await interact({ model: OMNI, input: [{ type: "image", data: readFileSync(image).toString("base64"), mime_type: mimeOf(image) }, { type: "text", text: prompt }], response_format: { type: "video", aspect_ratio: "9:16", resolution: "720p", duration: `${seconds}s` } }, { label: `video ${basename(out)}` });
+    // `last` (2026-12-01): a second picture is the clip's LAST frame — the model films the movement from the first picture to it (3 to 10 seconds).
+    async clip({ out, image, last = null, prompt, seconds }) {
+      const pic = (p) => ({ type: "image", data: readFileSync(p).toString("base64"), mime_type: mimeOf(p) });
+      const r = await interact({ model: OMNI, input: [pic(image), ...(last ? [pic(last)] : []), { type: "text", text: prompt }], response_format: { type: "video", aspect_ratio: "9:16", resolution: "720p", duration: `${seconds}s` } }, { label: `video ${basename(out)}` });
       let v = null; for (const s of [...(r.steps || [])].reverse()) for (const c of s.content || []) if (!v && c.type === "video") v = c;
       if (!v) throw Object.assign(new Error(`no video came back for ${basename(out)}`), { refused: true });
       if (v.data) writeFileSync(out, Buffer.from(v.data, "base64"));
@@ -1246,6 +1248,8 @@ export function realModels(profile = {}) {
     },
     /** The kit one photo of the room shows (a vision call). */
     async kit(photo) { const r = await callVision(photo, KIT_QUESTION, KIT_SCHEMA); return KIT.filter((k) => r?.[k] === true); },
+    /** The form check (2026-12-01): the start picture, then the picture — or the clip's last frame — that must show the move's end position in proper form. */
+    async form({ start, pic, move }) { return callVision([start, pic], formQuestion(move), FORM_SCHEMA); },
     async watch(file, { move = null, paper = false } = {}) {
       // With exercises: was the move done before the line? Asked only of a move cut.
       // (2026-11-17: asked whether the move was done "before the person speaks", the check said no of a silent clip in which a deadlift is plainly done, twice: one repetition counts, and it need not be deep.)
@@ -1353,7 +1357,7 @@ const sameWhy = (same, kind, name) => (kind === "likeness" ? `it does not look l
 const coachFrame = (coach, i) => coach.starts[i % coach.starts.length];
 const coachFrameKey = (coach, i) => { const f = coachFrame(coach, i); return `a real frame of ${coach.id}: ${basename(f)} ${existsSync(f) ? statSync(f).size : 0}`; };
 /** What the watching pass is asked of a move cut: the movement described, not only named, and once is enough ("" for a hold or a talking cut). */
-export const moveQuestion = (move) => (move?.m.kind === "move" ? ` did_move: at any point in the clip, does the person do this movement at least ONCE — ${move.m.does({ He: "The person", he: "the person", his: "their" }, move.k).replace(/^does (two|three) [^:]*: /, "")}? Once is enough even though the movement may be repeated, it need not be deep or perfect, and it does not matter whether anyone speaks. true or false.` : "");
+export const moveQuestion = (move) => (move?.m.kind === "move" ? ` did_move: at any point in the clip, does the person do this movement at least ONCE — ${move.m.does({ He: "The person", he: "the person", his: "their" }, move.k).replace(/^does (one|two|three) [^:]*: /, "")}? Once is enough even though the movement may be repeated, it need not be deep or perfect, and it does not matter whether anyone speaks. true or false.` : "");
 /** The mark, in a coach's store, that a cut is filmed standing from a real frame because its line was refused after its move. */
 const standingMark = (i) => `cut-${i + 1}-standing.json`;
 /** Where a coach's pictures and clips of a script are kept: beside the invented presenter's, never mixed with them. */
@@ -1386,43 +1390,100 @@ const CLOSE = (g) => `The camera is close: ${g.he} fills most of the frame.`;
 const FULL = (g) => `The camera is a few steps back, close enough that ${g.his} whole body, from head to feet, fills the height of the frame.`;
 const ITEM = { plate: "one round black weight plate", kettlebell: "one kettlebell", dumbbell: "one dumbbell, held by its two ends" };
 /**
+ * Proper form (2026-12-01, the owner: "every single one of the exercises … are poorly done. The exercises are not
+ * proper form"). Measured on the 59 move clips on file: 31 failed even the lenient "was it done at least once" check,
+ * and the ones that passed were quarter squats, deadlifts that stopped above the knee and lunges of one short step —
+ * the clip had 4 seconds for two reps, a stop and a turn to the camera, only a START picture, a head-on camera, and a
+ * check told that depth does not matter. Tested on his yes (US$3.03, plans/exercise-test-2026-12-01/: squat, deadlift
+ * and lunge all reached real depth) and built on his approval of parts 1–6:
+ *   1. TWO pictures a move, both in correct form: the start (`form.start`) and the hardest point (`form.end`), the
+ *      second made from the first so it is the same person, room and camera. The video model films between them
+ *      (`models.clip({ image, last })`: Gemini Omni's first-and-last-frame mode, 3 to 10 seconds).
+ *   2. ONE slow rep: the clip is the way to the end position (`MOVE_SECONDS`); the cut plays it forward and then
+ *      backward (`repOf`, free), so the rep comes back exactly onto the start picture, where the line's clip begins.
+ *   3. Form written per move as a coach cues it (`form.path`, and `form.checks`: what must be true at the end).
+ *   4. A camera that shows form (`form.view`): three-quarter side view, whole body, for squats, deadlifts, lunges and
+ *      step-ups; front view for presses and curls.
+ *   5. A strict check (`models.form`, `judgeForm`): the END picture before anything is filmed (wrong: made once more
+ *      with what was wrong said), and the clip's last frame after. A move whose picture or clip fails twice is not
+ *      cut in: the cut is filmed standing instead (`standingMark`), so a bad rep never reaches Pick Ads.
+ *   6. Only moves that pass the owner's eye stay on the list (`off` on a move, with the reason, takes it out of the
+ *      agent's pick). The grading run (US$6.33 of a US$10 cap, plans/exercise-grade-2026-12-01/): squats, goblet
+ *      squats, deadlifts, reverse lunges, bicep curls and Russian twists came out in proper form; shoulder presses
+ *      and step-ups did not, and are off until they do.
+ */
+const VIEW = {
+  side: (g) => `The camera is on a tripod at hip height a few steps back, and ${g.he} is turned about 45 degrees away from it — a three-quarter side view, so the bend of the hips and knees is seen from the side. The whole body, from head to feet, is in the frame, with floor in view under the feet and space above the head. ${g.He} looks straight ahead in the direction the body faces, not at the camera.`,
+  front: (g) => `The camera is on a tripod at chest height a few steps back, facing ${g.he === "the coach" ? "the coach" : g.he === "he" ? "him" : "her"} squarely. Framed from head to knees, with clear space above the head for the weights to go up. ${g.He} looks straight ahead with easy focus.`,
+  floor: (g) => `The camera is low, at the height of ${g.his} chest, a few steps back and to one side — a three-quarter side view. The whole body is in the picture and fills the width of the frame.`,
+};
+const BELL = (k) => (k === "kettlebell" ? "ONE black kettlebell by its handle with both hands" : "a dumbbell in each hand");
+const BELLS = (k) => (k === "kettlebell" ? "kettlebell" : "dumbbells");
+/** A move's form sheet → the fields the prompts read: `pose` (the start picture) and `does` (one slow rep). */
+const formed = (m) => ({ ...m, pose: (g, k) => `${m.form.start(g, k)} ${VIEW[m.form.view](g)}`, does: (g, k) => `does one slow ${m.name.replace(/sses$/, "ss").replace(/s$/, "")}: ${g.he} ${m.form.path(g, k)}` });
+/**
  * The moves (kind `move`) and the holds (kind `hold`). `kit`: any one of these, the first the room has (empty: none
- * needed). `pose`: the picture a clip starts from; `does`: the reps, in silence; `rest`: how the move ends before the
- * line; `stays`: what holds for the rest of the clip; `label`: how it reads on the owner's screen.
+ * needed). A move's `form`: `view`, `start` (the picture a clip starts from), `end` (the hardest point, in correct
+ * form), `path` (how the body gets there), `checks` (what must be true at the end, judged strictly). `rest` / `stays`:
+ * how it is held while the line is said; `label`: how it reads on the owner's screen. `off`: taken out of the pick.
  */
 export const MOVES = [
-  { id: "russian-twist", covers: true, name: "Russian twists", kind: "move", kit: ["plate", "kettlebell", "dumbbell"], label: (k) => `Russian twists with a ${k}`,
-    pose: (g, k) => `${g.He} sits on the gym floor, side-on to the camera, knees bent with ${g.his} heels on the floor, leaning back a little with a straight back, holding ${ITEM[k]} in both hands in front of ${g.his} chest, ${g.his} shoulders turned toward one hip, eyes on the ${k}, mid-exercise. The camera is low, at the height of ${g.his} chest, and close: ${g.his} whole body is in the picture and fills the width of the frame.`,
-    does: (g, k) => `does two smooth Russian twists: ${g.he} turns ${g.his} shoulders and carries the ${k} to one side of ${g.his} hips, then to the other side`,
-    rest: (g, k) => `holds the ${k} still against ${g.his} chest, turns ${g.his} face to the camera`, stays: (g) => `${g.He} stays seated on the floor.` },
-  { id: "goblet-squat", covers: true, name: "goblet squats", kind: "move", kit: ["kettlebell", "dumbbell"], label: (k) => `goblet squats with a ${k}`,
-    pose: (g, k) => `${g.He} stands on the open floor facing the camera, feet a little wider than ${g.his} shoulders, holding ONE ${k} against ${g.his} chest with both hands${k === "dumbbell" ? ", upright, cupped under its top end" : ", by the sides of its handle"}, elbows down — the start of a goblet squat — looking ahead with easy focus. ${FULL(g)}`,
-    does: (g, k) => `does two slow, easy goblet squats: ${g.he} bends ${g.his} knees and sits back until ${g.his} thighs are level with the floor, then stands up tall, the ${k} staying against ${g.his} chest the whole time`,
-    rest: () => "stands still", stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` },
-  { id: "shoulder-press", name: "shoulder presses", kind: "move", kit: ["dumbbell"], label: () => "shoulder presses with two dumbbells",
-    pose: (g) => `${g.He} stands on the open floor facing the camera, feet under ${g.his} hips, holding a dumbbell in each hand at shoulder height, palms forward, elbows bent — the start of a shoulder press — looking ahead with easy focus. Framed from head to thighs, with room above ${g.his} head for the dumbbells to go up. ${CLOSE(g)}`,
-    does: (g) => `does two slow shoulder presses: ${g.he} presses both dumbbells straight up over ${g.his} head and lowers them back to ${g.his} shoulders`,
-    rest: (g) => `lowers the dumbbells to ${g.his} sides and stands still`, stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` },
-  { id: "bicep-curl", name: "bicep curls", kind: "move", kit: ["dumbbell"], label: () => "bicep curls with two dumbbells",
-    pose: (g) => `${g.He} stands on the open floor facing the camera, feet under ${g.his} hips, a dumbbell in each hand at ${g.his} sides, arms straight, palms forward — the start of a bicep curl — looking ahead with easy focus. Framed from head to thighs. ${CLOSE(g)}`,
-    does: (g) => `does two slow bicep curls: ${g.he} curls both dumbbells up to ${g.his} shoulders and lowers them again, ${g.his} elbows staying at ${g.his} sides`,
-    rest: (g) => `holds the dumbbells still at ${g.his} sides`, stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` },
-  { id: "deadlift", name: "deadlifts", kind: "move", kit: ["kettlebell", "dumbbell"], label: (k) => (k === "kettlebell" ? "deadlifts with a kettlebell" : "deadlifts with two dumbbells"),
-    pose: (g, k) => `${g.He} stands on the open floor, turned a little to one side of the camera, feet under ${g.his} hips, standing tall and holding ${k === "kettlebell" ? "one kettlebell with both hands in front of" : "a dumbbell in each hand in front of"} ${g.his} thighs, arms straight — the top of a deadlift — looking ahead with easy focus. ${FULL(g)}`,
-    does: (g, k) => `does two slow, easy deadlifts: with a flat back ${g.he} pushes ${g.his} hips back and lowers the ${k === "kettlebell" ? "kettlebell" : "dumbbells"} down past ${g.his} knees, then stands up tall again`,
-    rest: () => "stands tall and still", stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` },
-  { id: "reverse-lunge", name: "reverse lunges", kind: "move", kit: ["dumbbell"], label: () => "reverse lunges with two dumbbells",
-    pose: (g) => `${g.He} stands on the open floor facing the camera, feet together, a dumbbell in each hand at ${g.his} sides, arms straight — the start of a reverse lunge — looking ahead with easy focus. ${FULL(g)}`,
-    does: (g) => `does two slow reverse lunges: ${g.he} steps one foot back and bends both knees, then steps back up to standing, and does the same with the other leg`,
-    rest: () => "stands still with both feet together", stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` },
-  { id: "step-up", name: "step-ups", kind: "move", kit: ["box", "bench"], label: (k) => `step-ups onto a ${k}`,
-    pose: (g, k) => `${g.He} stands side-on to the camera in front of a low ${k === "box" ? "black wooden box" : "flat training bench"}, one foot flat on top of it and the other on the floor, arms relaxed — the start of a step-up — eyes on the ${k}. ${FULL(g)}`,
-    does: (g, k) => `does two easy step-ups: ${g.he} steps up to stand tall on the ${k}, then steps back down to the floor`,
-    rest: (g, k) => `stands on the floor beside the ${k}, turns to face the camera`, stays: (g) => `${g.He} stays beside it: no walking away, and the camera does not move closer.` },
-  { id: "squat", name: "squats", kind: "move", kit: [], label: () => "bodyweight squats",
-    pose: (g) => `${g.He} stands on the open floor facing the camera, feet a little wider than ${g.his} shoulders, both arms held straight out in front of ${g.his} chest — the start of a squat — looking ahead with easy focus. ${FULL(g)}`,
-    does: (g) => `does two slow, easy squats: ${g.he} bends ${g.his} knees and sits back until ${g.his} thighs are level with the floor, arms out in front, then stands up tall`,
-    rest: (g) => `stands still and lets ${g.his} arms rest at ${g.his} sides`, stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` },
+  formed({ id: "russian-twist", covers: true, name: "Russian twists", kind: "move", kit: ["plate", "kettlebell", "dumbbell"], label: (k) => `Russian twists with a ${k}`,
+    form: { view: "floor",
+      start: (g, k) => `${g.He} sits on the gym floor at the START of a Russian twist: knees bent with both heels on the floor, leaning back a little with a long straight back, holding ${ITEM[k]} in both hands in front of the chest, chest and shoulders facing the knees.`,
+      end: (g, k) => `the END of a Russian twist to one side: the shoulders and chest are turned well round toward the side nearer the camera, the ${k} is carried down beside that hip, just above the floor, the eyes follow the ${k}, the knees and feet still point forward with both heels on the floor, and the back is long and straight`,
+      path: (g, k) => `turns the shoulders and chest round to one side, slowly and under control, and carries the ${k} down beside that hip, the knees and feet staying where they are and the back staying long`,
+      checks: (k) => ["the shoulders and chest are turned well round to one side", `the ${k} is beside the hip on that side`, "both feet are on the floor and the back is straight, not rounded"] },
+    rest: (g, k) => `holds the ${k} still against ${g.his} chest, turns ${g.his} face to the camera`, stays: (g) => `${g.He} stays seated on the floor.` }),
+  formed({ id: "goblet-squat", covers: true, name: "goblet squats", kind: "move", kit: ["kettlebell", "dumbbell"], label: (k) => `goblet squats with a ${k}`,
+    form: { view: "side",
+      start: (g, k) => `${g.He} stands tall on the open floor at the START of a goblet squat: feet a little wider than the shoulders, toes turned out slightly, legs straight, chest up, holding ONE ${k} against the chest with both hands${k === "dumbbell" ? ", upright, cupped under its top end" : ", by the sides of its handle"}, elbows pointing down.`,
+      end: (g, k) => `the BOTTOM of a full goblet squat: the hips are pushed back and DOWN into a deep squat — the crease of the hips is LOWER than the top of the knees, the thighs slope down toward the hips (below level with the floor), the knees are bent well past a right angle and point the same way as the toes, both heels are flat on the floor, the chest is up and the back is straight, and the ${k} is still held against the chest with the elbows inside the knees`,
+      path: (g, k) => `bends the hips and knees together and sits back and down, slowly and under control, heels flat on the floor the whole way, knees following the line of the toes, chest up, the ${k} staying against the chest`,
+      checks: (k) => ["the thighs are level with the floor or lower (the hips at or below the height of the knees)", "both heels are flat on the floor", "the back is straight, not rounded, with the chest up", `the ${k} is held against the chest`] },
+    rest: () => "stands still", stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` }),
+  formed({ id: "shoulder-press", off: "the picture model never showed the arms locked out overhead: six pictures in the grading run of 2026-12-01, the elbows bent in every one", name: "shoulder presses", kind: "move", kit: ["dumbbell"], label: () => "shoulder presses with two dumbbells",
+    form: { view: "front",
+      start: (g) => `${g.He} stands tall on the open floor at the START of a shoulder press: feet under the hips, a dumbbell in each hand held at shoulder height, palms forward, elbows bent and under the wrists, ribs down.`,
+      end: () => "the TOP of a shoulder press: both arms are COMPLETELY straight and vertical overhead — a straight line from each wrist through the elbow to the shoulder, the elbows locked with no bend in them at all —, the dumbbells are held high above the top of the head (a forearm's length above it), over the shoulders, the upper arms are beside the ears, the wrists are straight, and the body is upright with the ribs down, not leaning back. Compared with the first image the hands are much higher: the elbows are no longer bent",
+      path: () => "presses both dumbbells straight up, slowly and under control, until both arms are straight overhead, the body staying upright and still",
+      checks: () => ["both arms are straight up overhead with the elbows locked out", "the dumbbells are above the shoulders, not out in front of the face", "the body is upright, not leaning back"] },
+    rest: (g) => `lowers the dumbbells to ${g.his} sides and stands still`, stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` }),
+  formed({ id: "bicep-curl", name: "bicep curls", kind: "move", kit: ["dumbbell"], label: () => "bicep curls with two dumbbells",
+    form: { view: "front",
+      start: (g) => `${g.He} stands tall on the open floor at the START of a bicep curl: feet under the hips, a dumbbell in each hand at the sides, arms straight, palms forward, shoulders back.`,
+      end: () => "the TOP of a bicep curl: both dumbbells are curled up to the front of the shoulders, the elbows are still pinned at the sides of the ribs (they have not swung forward), the upper arms hang straight down, the wrists are straight, and the body is upright, not leaning back",
+      path: () => "bends both elbows and curls the dumbbells up to the front of the shoulders, slowly and under control, the elbows staying pinned at the sides of the ribs and the body staying upright and still",
+      checks: () => ["both dumbbells are up at the front of the shoulders", "the elbows are still at the sides of the ribs, not swung forward", "the body is upright, not leaning back"] },
+    rest: (g) => `holds the dumbbells still at ${g.his} sides`, stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` }),
+  formed({ id: "deadlift", name: "deadlifts", kind: "move", kit: ["kettlebell", "dumbbell"], label: (k) => (k === "kettlebell" ? "deadlifts with a kettlebell" : "deadlifts with two dumbbells"),
+    form: { view: "side",
+      start: (g, k) => `${g.He} stands tall on the open floor at the TOP of a deadlift: feet under the hips, legs straight, shoulders back, holding ${BELL(k)}, arms straight, the ${BELLS(k)} hanging in front of the thighs.`,
+      end: (g, k) => `the BOTTOM of a deadlift, a hip hinge: the hips are pushed far back, the back is flat and long from the head to the hips and tilted forward to about 45 degrees, the knees are bent only a little with the shins nearly upright, the arms hang straight down and the hands and the ${BELLS(k)} are down at the MIDDLE OF THE SHINS — half-way between the knees and the ankles, a full hand's length LOWER than the knees and a hand's width above the floor —, the chest faces the floor, the neck is in line with the back and the eyes are on the floor a little way ahead. Compared with the first image the ${BELLS(k)} ${k === "kettlebell" ? "is" : "are"} much lower: below the knees`,
+      path: (g, k) => `pushes the hips straight back and lets the chest tip forward with a flat back, slowly and under control, the ${BELLS(k)} sliding down close to the legs past the knees to the middle of the shins, the knees bending only a little, the back never rounding`,
+      checks: (k) => [`the ${BELLS(k)} ${k === "kettlebell" ? "is" : "are"} below the knees, at about the middle of the shins`, "the back is flat from the head to the hips, not rounded", "the knees are bent only a little: a hip hinge, not a squat"] },
+    rest: () => "stands tall and still", stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` }),
+  formed({ id: "reverse-lunge", name: "reverse lunges", kind: "move", kit: ["dumbbell"], label: () => "reverse lunges with two dumbbells",
+    form: { view: "side",
+      start: (g) => `${g.He} stands tall on the open floor at the START of a reverse lunge: feet together under the hips, a dumbbell in each hand hanging at the sides, arms straight, shoulders back.`,
+      end: (g) => `the BOTTOM of a reverse lunge: the leg nearer the camera has taken one long step straight back and rests on the ball of its foot, and ${g.he} has dropped LOW, as if kneeling on one knee without the knee touching — the front thigh is level with the floor, both knees are bent to a right angle, the back thigh points straight down and the back knee hovers just above the floor (two fingers' width above it: a fist would not fit under it, and it does not rest on the floor), the back shin is level with the floor, the front shin is upright with the front knee over the ankle and the front foot flat on the floor, the body is upright with the shoulders over the hips, and the dumbbells hang straight down at the sides. The front foot is exactly where it stood in the first image, and the body faces exactly the same direction as in the first image: ${g.he} has NOT turned toward the camera`,
+      path: () => "takes one long step straight back with the leg nearer the camera and lowers the body straight down, slowly and under control, until the back knee is just above the floor, the body staying upright and the front foot flat",
+      checks: () => ["the back knee is close to the floor (no more than a hand's width above it)", "the front thigh is about level with the floor", "the body is upright, not leaning forward"] },
+    rest: () => "stands still with both feet together", stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` }),
+  formed({ id: "step-up", off: "the clip ended with the person standing beside the bench, not on it, and the check passed it (grading run, 2026-12-01)", name: "step-ups", kind: "move", kit: ["box", "bench"], label: (k) => `step-ups onto a ${k}`,
+    form: { view: "side",
+      start: (g, k) => `${g.He} stands at the START of a step-up, in front of a low ${k === "box" ? "black wooden box" : "flat training bench"}: the whole of one foot is flat on top of it with that knee bent, the other foot is on the floor, the body is upright and the arms are relaxed at the sides.`,
+      end: (g, k) => `the TOP of a step-up: ${g.he} stands tall on top of the ${k} on the leg that was on it, that leg straight and the hips fully upright over the foot, the other foot brought up beside it on the ${k}, the body upright, the arms relaxed at the sides`,
+      path: (g, k) => `presses through the whole foot on the ${k} and stands up tall on top of it, slowly and under control, bringing the other foot up beside it, the body staying upright`,
+      checks: (k) => [`the person stands on top of the ${k} with the standing leg straight`, "the hips are upright over the standing foot, the body not bent forward", `the whole standing foot is on the ${k}`] },
+    rest: (g, k) => `stands on the floor beside the ${k}, turns to face the camera`, stays: (g) => `${g.He} stays beside it: no walking away, and the camera does not move closer.` }),
+  formed({ id: "squat", name: "squats", kind: "move", kit: [], label: () => "bodyweight squats",
+    form: { view: "side",
+      start: (g) => `${g.He} stands tall on the open floor at the START of a bodyweight squat: feet a little wider than the shoulders, toes turned out slightly, legs straight, chest up, both arms held straight out in front at shoulder height.`,
+      end: () => "the BOTTOM of a full squat: the hips are pushed back and DOWN into a deep squat — the crease of the hips is LOWER than the top of the knees, the thighs slope down toward the hips (below level with the floor), the knees are bent well past a right angle and point the same way as the toes, both heels are flat on the floor, the chest is up and the back is straight, leaning forward only a little, and both arms are held straight out in front at shoulder height",
+      path: () => "bends the hips and knees together and sits back and down, slowly and under control, heels flat on the floor the whole way, knees following the line of the toes, chest up and back straight",
+      checks: () => ["the thighs are level with the floor or lower (the hips at or below the height of the knees)", "both heels are flat on the floor", "the back is straight, not rounded, with the chest up"] },
+    rest: (g) => `stands still and lets ${g.his} arms rest at ${g.his} sides`, stays: (g) => `${g.He} stays where ${g.he} is: no walking, and the camera does not move closer.` }),
   { id: "seated", name: "seated", kind: "hold", kit: ["box", "bench"], label: (k) => `sitting on a ${k}`,
     pose: (g, k, has) => `${g.He} sits on a ${k === "box" ? "black wooden box" : "flat training bench"} on the gym floor, facing the camera, leaning forward a little with ${g.his} forearms resting on ${g.his} thighs, ${has("dumbbell") ? `one dumbbell held loosely in one hand between ${g.his} knees` : `${g.his} hands loosely together`}, as if resting between sets, looking straight into the lens, relaxed and friendly, mid-sentence. Framed from the knees up. ${CLOSE(g)}`,
     stays: (g) => `${g.He} stays seated and keeps ${g.his} hands low and still; at most one small nod.` },
@@ -1447,7 +1508,7 @@ const cutSeconds = (line, mv) => Math.min(CLIP_SECONDS[1], clipSeconds(line) + (
  */
 export function movesFor(script, { kit = KIT, closing = closingLine(), clear = false } = {}) {
   // `clear` (a real coach in the gym's uniform): never a move or a hold that puts the kit in front of the shirt's print (`covers`).
-  const cuts = filmedLines(script.lines, closing), n = cuts.length, order = (kind) => MOVES.filter((m) => m.kind === kind && kitFor(m, kit) != null && !(clear && m.covers)).map((m) => ({ m, k: kitFor(m, kit), key: sha(`${script.id}|${m.id}`) })).sort((a, b) => a.key.localeCompare(b.key)).map(({ m, k }) => ({ m, k }));
+  const cuts = filmedLines(script.lines, closing), n = cuts.length, order = (kind) => MOVES.filter((m) => m.kind === kind && !m.off && kitFor(m, kit) != null && !(clear && m.covers)).map((m) => ({ m, k: kitFor(m, kit), key: sha(`${script.id}|${m.id}`) })).sort((a, b) => a.key.localeCompare(b.key)).map(({ m, k }) => ({ m, k }));
   const moves = order("move"), holds = order("hold"), fits = (i) => clipSeconds(fillLine(cuts[i], "Ang Mo Kio")) + MOVE_LEAD <= CLIP_SECONDS[1];
   const out = cuts.map(() => null), hold = (i) => { if (holds.length) out[i] = holds.shift(); };
   const move = (i) => { if (moves.length && fits(i)) out[i] = moves.shift(); else hold(i); };
@@ -1479,27 +1540,86 @@ export function moveClipPrompt({ presenter, profile, line, seconds, said = [], m
  * talking clip that starts from the move clip's LAST FRAME, so the two read as one shot. A line that fails is filmed
  * again alone. A cut whose one-clip take already passed keeps it: nothing on file is filmed again for this.
  */
-export const MOVE_SECONDS = 4;
+export const MOVE_SECONDS = 3;
+/** How much faster than filmed the finished rep plays, and the second a line's clip is given to turn to the camera before the words. */
+export const REP_SPEED = 1.2, MOVE_TURN = 1;
 const SAME = (g) => `Exactly one person is in the room for the whole clip: nobody walks in, nobody appears in a doorway or a mirror. Keep ${g.his} face, hair, clothes and the room exactly as they are in the photograph; what ${g.he} holds stays one solid object.`;
 /** The move alone, in silence: the reps, then still, facing the lens — the frame the line's clip starts from. */
 export function moveOnlyPrompt({ presenter, move }) {
+  if (move.m.form) return moveDownPrompt({ presenter, move });
   const g = G(presenter), m = move.m, k = move.k;
   if (presenter.coach) return `Bring this photograph to life as ${MOVE_SECONDS} seconds of video. ${COACH_SAME} Nobody speaks at any point: the coach's mouth stays closed and there is no voice. ${g.He} ${m.does(g, k)}. Then ${g.he} ${m.rest(g, k)}, turns to face the camera and looks into the lens with an easy, friendly expression, mouth closed, and holds still. ${m.stays(g, k)} What ${g.he} holds stays one solid object. ${STILL_CAMERA} Exactly one person is in the room for the whole clip: nobody walks in, nobody appears in a doorway or a mirror. ${coachUniform(presenter.coach)} ${COACH_PHONE} Sound: only the quiet of an empty gym and the small sounds of the movement. No voice, no music.`;
   return `Bring this photograph to life as ${MOVE_SECONDS} seconds of video. Nobody speaks at any point: ${g.his} mouth stays closed and there is no voice. ${g.He} ${m.does(g, k)}. Then ${g.he} ${m.rest(g, k)}, turns ${g.his} face to the camera and looks into the lens with an easy, friendly expression, ${g.his} mouth closed, and holds still. ${m.stays(g, k)} ${SAME(g)} ${PHONE} ${NO_WORDS} Sound: only the quiet of an empty gym and the small sounds of the movement. No voice, no music.`;
 }
 /** The line after a move: an ordinary talking clip from the move clip's last frame, still holding the kit. */
 export function afterMovePrompt({ presenter, profile, line, seconds, said = [], move }) {
-  if (presenter.coach) { const c = G(presenter); return coachClipPrompt({ coach: presenter.coach, profile, line, seconds, said, holding: `${move.k ? "The coach keeps what the coach holds still where it is the whole time, never in front of the print on the coach's top. " : ""}${move.m.stays(c, move.k)}` }); }
+  if (presenter.coach) { const c = G(presenter); return coachClipPrompt({ coach: presenter.coach, profile, line, seconds, said, ...(move.m.form ? { before: "First the coach turns to face the camera and looks into the lens; only then does the coach speak." } : {}), holding: `${move.k ? "The coach keeps what the coach holds still where it is the whole time, never in front of the print on the coach's top. " : ""}${move.m.stays(c, move.k)}` }); }
   const g = G(presenter), she = presenter.gender === "man" ? "The man" : "The woman", voice = `${countryRules(profileCountry(profile)).demonym || "natural"} English`, m = move.m, k = move.k;
-  return `Bring this photograph to life as ${seconds} seconds of video. ${she} keeps looking into the camera and says, in a warm, natural ${voice} voice, at an easy conversational pace: "${spokenLine(line, said)}" ${g.He === "He" ? "His" : "Her"} mouth forms exactly these words, once, in time with ${g.his} voice. ${silentAfter(presenter)} ${k ? `${g.He} keeps what ${g.he} holds still where it is the whole time. ` : ""}${m.stays(g, k)} ${SAME(g)} ${PHONE} ${NO_WORDS} Sound: ${g.his} voice, close and clear, over the quiet of an empty gym. No music.`;
+  return `Bring this photograph to life as ${seconds} seconds of video. ${m.form ? `${she} first turns to face the camera and looks into the lens, then says` : `${she} keeps looking into the camera and says`}, in a warm, natural ${voice} voice, at an easy conversational pace: "${spokenLine(line, said)}" ${g.He === "He" ? "His" : "Her"} mouth forms exactly these words, once, in time with ${g.his} voice. ${silentAfter(presenter)} ${k ? `${g.He} keeps what ${g.he} holds still where it is the whole time. ` : ""}${m.stays(g, k)} ${SAME(g)} ${PHONE} ${NO_WORDS} Sound: ${g.his} voice, close and clear, over the quiet of an empty gym. No music.`;
 }
-/** The move clip judged from its check (pure): the move was done, nobody speaks, one person, no lettering laid over it. */
+/** The picture a form move's END position is kept in, beside its start picture (`again`: 1 and 2 — the ones made after an earlier one was wrong; `END_TRIES` in all: the picture model stops short of the depth it is asked for about one time in two, and a picture costs less than losing the move). */
+export const END_TRIES = 3;
+export const endOf = (still, again = 0) => join(dirname(still), basename(still).replace(/^still-/, "end-").replace(/\.jpg$/, `${["", "-b", "-c"][Number(again)] ?? `-${Number(again) + 1}`}.jpg`));
+/** The END picture of a move: the start picture a moment later — the same person, room and camera — at the hardest point, in correct form. */
+export function moveEndPrompt({ presenter, move, wrong = [] }) {
+  const g = G(presenter), m = move.m, who = presenter.coach ? "the same real person (the same face, hair, build and clothes, the print on the top exactly as it is)" : "the same person (the same face, hair, build and clothes)";
+  return `A real photograph taken on a phone, 9:16. This is the SAME photograph as the first image a moment later: ${who}, the same room, the same camera position, framing and light, everything in the room exactly where it is. Only the body has moved: ${g.he} is now at ${m.form.end(g, move.k)}. The feet that have not stepped are exactly where they are in the first image, and the body faces the same direction as in the first image. The second image shows the person's face for likeness. ${presenter.coach ? "Nothing held is in front of the print on the top. " : ""}Natural indoor light, real skin texture, nothing glossy; the hands and anything held look natural and solid, the same objects as in the first image. The walls are exactly as they are in the first image: nothing is written on any wall that is not written there in the first image. No captions, no titles, no watermark.${wrong.length ? ` A first try at this picture was wrong — ${wrong.join("; ")} — so make sure of exactly that this time.` : ""}`;
+}
+/** The clip of a form move: from the start picture to the end picture, one slow way there, in silence. */
+export function moveDownPrompt({ presenter, move }) {
+  const g = G(presenter), m = move.m, same = presenter.coach ? `${COACH_SAME} ${coachUniform(presenter.coach)}` : `Keep ${g.his} face, hair, clothes and the room exactly as they are in the images.`;
+  return `The first image is the START of the movement and the second image is its END. Film the way from one to the other as ${MOVE_SECONDS} seconds of video, ONE slow, controlled movement: ${g.he} ${m.form.path(g, move.k)}, arrives exactly in the position of the second image and holds it still for the last moment. The movement is smooth and unhurried, at the pace of a coach showing good form. ${same} Nobody speaks at any point: ${g.his} mouth stays closed. The feet stay planted where they are unless the movement itself moves one. What ${g.he} holds stays one solid object of the same size. ${STILL_CAMERA} Exactly one person is in the room for the whole clip: nobody walks in, nobody appears in a doorway or a mirror. ${presenter.coach ? COACH_PHONE : PHONE} One continuous shot with no scene cuts. No captions, no titles, no watermark. Sound: only the quiet of an empty gym and the small sounds of the movement. No voice, no music.`;
+}
+/**
+ * What the form check asks of an END position (2026-12-01). Asked as yes or no ("the thighs are level with the floor:
+ * true only if clearly true"), the checking model refused a quarter squat and a parallel squat alike, a bent-elbow
+ * press and a locked-out one alike — measured on the 23 pictures of the grading run. So it is asked WHAT IT SEES, on a
+ * scale ("how low are the hips: well above the knees · a little above · about level · below"), and the code decides
+ * which answers are proper form (`ok`). `ask`, `options` (worst first where there is an order), `ok` (their indexes).
+ */
+const BACK = { ask: "The back", options: ["straight and long", "clearly rounded"], ok: [0] };
+const UPRIGHT = { ask: "The body", options: ["upright", "leaning well back or bent well forward"], ok: [0] };
+const HIPS = { ask: "How low are the hips", options: ["well above the knees (a shallow or quarter squat)", "a little above the knees (not quite down)", "about level with the knees (the thighs about level with the floor)", "below the knees"], ok: [2, 3] };
+const HEELS = { ask: "The heels", options: ["both flat on the floor", "a heel is lifted off the floor"], ok: [0] };
+export const FORM_CHECKS = {
+  "squat": () => [HIPS, HEELS, BACK],
+  "goblet-squat": (k) => [HIPS, HEELS, BACK, { ask: `The ${k}`, options: ["held against the chest", "held away from the chest, or lower"], ok: [0] }],
+  "deadlift": (k) => [{ ask: `Where the ${BELLS(k)} ${k === "kettlebell" ? "is" : "are"}`, options: ["at the thighs, above the knees", "level with the knees", "just below the knees", "at the middle of the shins or lower"], ok: [2, 3] }, BACK, { ask: "The knees", options: ["bent only a little (a hip hinge)", "bent deeply (more a squat)"], ok: [0] }],
+  "reverse-lunge": () => [{ ask: "The back knee", options: ["well above the floor (a shallow lunge)", "close to the floor (within about a hand's width of it)", "resting on the floor"], ok: [1, 2] }, { ask: "The front thigh", options: ["sloping well down from the hip to the knee (not low enough)", "about level with the floor"], ok: [1] }, UPRIGHT],
+  "shoulder-press": () => [{ ask: "The arms", options: ["at shoulder height or lower", "overhead but clearly bent at the elbows", "straight up overhead, the elbows straight or very nearly"], ok: [2] }, { ask: "The dumbbells", options: ["above the shoulders and the head", "out in front of the face"], ok: [0] }, UPRIGHT],
+  "bicep-curl": () => [{ ask: "The dumbbells", options: ["down by the thighs", "about half-way up (the forearms level)", "up at the front of the shoulders"], ok: [2] }, { ask: "The elbows", options: ["at the sides of the ribs", "swung well forward, away from the body"], ok: [0] }, UPRIGHT],
+  "russian-twist": (k) => [{ ask: "The shoulders and chest", options: ["facing forward, toward the knees", "turned only a little to one side", "turned well round to one side"], ok: [2] }, { ask: `The ${k}`, options: ["in front of the body", "beside the hip on the side the body is turned to"], ok: [1] }, { ask: "The feet", options: ["both on the floor", "lifted off the floor"], ok: [0] }],
+  "step-up": (k) => [{ ask: "The person", options: [`not on top of the ${k}`, `on top of the ${k}, the standing knee still clearly bent`, `standing on top of the ${k}, the standing leg straight`], ok: [2] }, UPRIGHT, { ask: "The standing foot", options: [`only partly on the ${k}`, `wholly on the ${k}`], ok: [1] }],
+};
+/** What the form check is asked: the start picture, then the picture (or the clip's last frame) that must show the end position. */
+const FORM_SCHEMA = { type: "OBJECT", properties: { answers: { type: "ARRAY", items: { type: "INTEGER" } }, facing_same: { type: "BOOLEAN" }, kit_ok: { type: "BOOLEAN" }, seen: { type: "STRING" } }, required: ["answers", "facing_same", "kit_ok"] };
+export const formChecks = (move) => FORM_CHECKS[move.m.id](move.k);
+export const formQuestion = (move) => `The FIRST image shows a person at the start of an exercise (${moveLabel(move)}). The SECOND image shows the same person at the end position of one repetition. Look at the SECOND image and say what you see — do not judge it, describe it. answers: for each question below, in order, the NUMBER of the option that best describes the second image.\n${formChecks(move).map((c, i) => `${i + 1}. ${c.ask}: ${c.options.map((o, n) => `${n} = ${o}`).join("; ")}`).join("\n")}\nfacing_same: true if the person faces the same direction in both images and the camera has not moved (the same view of the same room). kit_ok: true if what the person holds is the same solid object as in the first image, of normal size and held in the hands — nothing floating, doubled, bent or missing; true when nothing is held in either image. seen: one short sentence describing the position, else empty.`;
+/** The form check judged (pure): { ok, why, wrong[] } — every answer one that is proper form, the same view, the kit whole. */
+export function judgeForm(seen, move) {
+  const checks = formChecks(move), ans = Array.isArray(seen?.answers) ? seen.answers : [];
+  const wrong = checks.map((c, i) => (c.ok.includes(ans[i]) ? null : `${c.ask.toLowerCase()}: ${c.options[ans[i]] ?? "not seen"} — it must be: ${c.options[c.ok[c.ok.length - 1]]}`)).filter(Boolean);
+  if (seen?.facing_same === false) wrong.push("the person turned, or the camera moved, between the two pictures");
+  if (seen?.kit_ok === false) wrong.push("what is held is not one solid object, as in the start picture");
+  return { ok: !wrong.length, wrong, why: wrong.length ? wrong.join("; ") : null };
+}
+/** The finished rep of a form move, beside its clip: the way there, then the same frames backward, a little faster (never counted as a take). */
+export const repOf = (file) => join(dirname(file), `rep-of-${basename(file)}`);
+export function makeRep(file, out = repOf(file)) {
+  const hasSound = (() => { try { return execFileSync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file], { encoding: "utf-8" }).trim().length > 0; } catch { return false; } })();
+  const v = `[0:v]fps=${FPS},split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,setpts=PTS/${REP_SPEED}[v]`, a = hasSound ? `;[0:a]asplit[x][y];[y]areverse[z];[x][z]concat=n=2:v=0:a=1,atempo=${REP_SPEED}[s]` : "";
+  ff(["-i", file, "-filter_complex", v + a, "-map", "[v]", ...(hasSound ? ["-map", "[s]"] : ["-an"]), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium", ...(hasSound ? ["-c:a", "aac", "-b:a", "128k"] : []), out]);
+  return out;
+}
+/** The move clip judged from its check (pure): the move was done and — a form move — reached its end position in proper form (`seen.form`), nobody speaks, one person, no lettering laid over it. */
 export function judgeMove(seen, move) {
   // A coach's move clip (stamped `coach`): the uniform's print and whatever is written in the room are its own; only words laid over the picture fail it.
-  const L0 = letteringOf(seen), L = seen?.coach === true ? { ...L0, fails: L0.fails.filter((x) => x.on === "overlay") } : L0, kind = seen?.did_move === false ? "move" : norm(seen?.spoken) ? "voice" : seen?.people !== 1 ? "people" : L.fails.length ? "lettering" : null;
-  const why = kind === "move" ? `the move (${moveLabel(move)}) was not done` : kind === "voice" ? `someone speaks in the move's clip ("${norm(seen.spoken)}")` : kind === "people" ? `${seen?.people} people are in it` : kind === "lettering" ? `words appear in the picture: ${L.fails.map((x) => x.text).join(", ")}` : null;
+  const L0 = letteringOf(seen), L = seen?.coach === true ? { ...L0, fails: L0.fails.filter((x) => x.on === "overlay") } : L0, F = move?.m.form && seen?.form ? judgeForm(seen.form, move) : null, kind = seen?.did_move === false ? "move" : F && !F.ok ? "form" : norm(seen?.spoken) ? "voice" : seen?.people !== 1 ? "people" : L.fails.length ? "lettering" : null;
+  const why = kind === "move" ? `the move (${moveLabel(move)}) was not done` : kind === "form" ? `${moveLabel(move)}: not in proper form at its end position (${F.why})` : kind === "voice" ? `someone speaks in the move's clip ("${norm(seen.spoken)}")` : kind === "people" ? `${seen?.people} people are in it` : kind === "lettering" ? `words appear in the picture: ${L.fails.map((x) => x.text).join(", ")}` : null;
   return { passed: !kind, why, kind, faults: (seen?.faults || []).filter(Boolean) };
 }
+/** Seconds of the line's clip after a move: its words, and — after a form move — a moment to turn to the camera first. */
+const lineAfterMove = (line, mv) => Math.min(CLIP_SECONDS[1], clipSeconds(line) + (mv?.m.form ? MOVE_TURN : 0));
 const moveBase = (i, mv, still) => `line-${i + 1}-move-${sha(`${mv.m.id}|${mv.k}|${basename(still)}`).slice(0, 6)}`;
 const frameOf = (clip) => clip.replace(/\.mp4$/, ".last.png");
 /**
@@ -1757,13 +1877,16 @@ export function videoNeeds({ gymDir, script, areas = [""], room = null, profile 
   const kit = kind === "active" ? knownKit(gymDir, coach ? null : room) || [...KIT] : null, moves = kind === "active" ? movesFor(script, { kit, closing, clear: !!coach }) : said.map(() => null);
   // The presenter's own picture, which every other picture is made from: a cut that opens on a move still needs it.
   // A coach's cut whose line Google refused after its move is filmed standing from a real frame (see `standingMark`): it is no move cut any more.
-  if (coach) for (const i of moves.keys()) if (files.includes(standingMark(i))) moves[i] = null;
+  // (2026-12-01) So is any cut whose move could not be pictured or filmed in proper form: a bad rep is never cut in.
+  for (const i of moves.keys()) if (files.includes(standingMark(i))) moves[i] = null;
   if (!coach && moves[0] && !(presenter && room && files.includes(stillName(0, stillPromptFor(0, presenter, profile), room)))) images++;
   const chk = (f) => readJson(join(where, f.replace(/\.mp4$/, ".check.json"))), keptOn = (f) => !!ownerKeptClip(where, join(where, f)), takesOf = (nm) => files.filter((f) => /\.mp4$/.test(f) && (f === `${nm}.mp4` || f.startsWith(`${nm}-take`)));
   const usedUp = (all, live) => live.length > 0 && all.length >= takes + (all.length - live.length), moveCounted = new Set();
   for (const [i, raw] of said.entries()) {
     const mv = moves[i], still = presenter && room ? stillName(i, cutStillPrompt(i, presenter, profile, mv, kit), room) : null, perArea = /\{AREA\}/.test(raw);
     if ((!still || !files.includes(still)) && !(coach && !mv)) images++;
+    // A form move has a second picture, its end position (made once; a second try only when the first is wrong).
+    if (mv?.m.form && !(still && [0, 1, 2].some((n) => files.includes(basename(endOf(still, n)))))) images++;
     for (const area of perArea ? (areas.length ? areas : [""]) : [null]) {
       const line = fillLine(raw, area || ""), say = saidIn(line, saidList), note = saidNote(say), names = still ? [clipName(i, line, still, area, perArea, note), clipName(i, line, altOf(still), area, perArea, note)] : [];
       const mine = files.filter((f) => /\.mp4$/.test(f) && names.some((nm) => f === `${nm}.mp4` || f.startsWith(`${nm}-take`))), live = mine.filter((f) => !aside.has(f));
@@ -1774,7 +1897,8 @@ export function videoNeeds({ gymDir, script, areas = [""], room = null, profile 
         const lAll = mUse ? takesOf(clipName(i, line, frameOf(mUse), area, perArea, note)) : [], lLive = lAll.filter((f) => !aside.has(f)), lOk = lLive.some((f) => passedCheck(chk(f), line, profile, say, null) || keptOn(f)), lKept = lLive.some(keptOn);
         const on = lOk && (!!mOk || lKept), flagged = !on && ((lOk && !mOk && usedUp(mAll, mLive)) || (!lOk && usedUp(lAll, lLive)));
         const again = !mUse || (!mOk && !usedUp(mAll, mLive)), first = !moveCounted.has(i); moveCounted.add(i);
-        clips.push({ line, area, seconds: on ? (first ? MOVE_SECONDS : 0) + clipSeconds(line) : (again && first ? MOVE_SECONDS : 0) + (again || !lOk ? clipSeconds(line) : 0), move: moveLabel(mv), on_file: on, flagged });
+        const lineS = lineAfterMove(line, mv);
+        clips.push({ line, area, seconds: on ? (first ? MOVE_SECONDS : 0) + lineS : (again && first ? MOVE_SECONDS : 0) + (again || !lOk ? lineS : 0), move: moveLabel(mv), on_file: on, flagged });
         continue;
       }
       clips.push({ line, area, seconds: cutSeconds(line, mv), ...(mv ? { move: moveLabel(mv) } : {}), on_file, flagged: !on_file && live.length > 0 && mine.length >= takes + (mine.length - live.length) });
@@ -1845,7 +1969,7 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
     // With exercises: the kit the room shows (its photos read once), then the agent's pick for each cut.
     const kit = kind === "active" ? await readKit({ gymDir, room: coach ? null : room, models, spent, log }) : null, moves = kind === "active" ? movesFor(script, { kit, closing, clear: !!coach }) : said.map(() => null);
     if (coach) log(`${coach.name} presents: ${Math.min(coach.starts.length, said.length)} real picture(s) to start from${coach.voice ? "" : " (no voice description on file: a plain one is asked for)"}`);
-    if (coach) for (const i of moves.keys()) if (moves[i] && existsSync(join(store, standingMark(i)))) { log(`${label(i)}: filmed standing, from a real picture (its line was refused after the move)`); moves[i] = null; }
+    for (const i of moves.keys()) if (moves[i] && existsSync(join(store, standingMark(i)))) { log(`${label(i)}: filmed standing (${readJson(join(store, standingMark(i)))?.why || "its move could not be filmed"})`); moves[i] = null; }
     if (kind === "active") log(`with exercises — ${moves.map((mv, i) => `${label(i)}: ${mv ? `${moveLabel(mv)}${mv.m.kind === "move" ? ", then the line" : ""}` : "standing"}`).join(" · ")}`);
     // A still for each line: the first from the room, the rest from the first (the same person) and the room. A cut
     // that opens on a move is pictured in its start position; the presenter's own picture is made first all the same.
@@ -1885,9 +2009,47 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
     const aside = asideOf(store), filmedNow = new Map(); // what this call filmed: file → seconds
     const takesOn = (name) => readdirSync(store).filter((f) => (f === `${name}.mp4` || (f.startsWith(`${name}-take`) && f.endsWith(".mp4"))) && !aside.has(f)).sort();
     const moveMade = new Map(); // cut → { file, frame, passed, why, kind, all[], judged[] } | null (none could be filmed)
+    // A cut goes standing (2026-12-01): the mark is kept, so every later run films it standing, and its picture is the
+    // presenter standing — a coach's real frame, or one more picture of the invented presenter. False: no picture could be had.
+    const goStanding = async (i, why) => {
+      const mv = moves[i], prompt = cutStillPrompt(i, presenter, profile, null, kit), pic = join(store, stillName(i, prompt, room));
+      if (!existsSync(pic)) {
+        if (coach) copyFileSync(coachFrame(coach, i), pic);
+        else {
+          if (!within("images", 1)) return false;
+          spent.images++; onProgress({ stage: "still", line: i + 1 }); writeFileSync(pic.replace(/\.jpg$/, ".prompt.txt"), prompt + "\n");
+          try { await models.image({ out: pic, prompt, refs: [anchor, room] }); } catch (e) { if (!isRefusal(e)) throw e; return false; }
+        }
+      }
+      writeFileSync(join(store, standingMark(i)), JSON.stringify({ on: today(), why, move: moveLabel(mv) }, null, 2) + "\n");
+      moves[i] = null; stills[i] = pic; moveMade.delete(i);
+      log(`  ${label(i)}: ${why} — filmed standing instead${coach ? `, from a real picture of ${coach.name}` : ""}`);
+      return true;
+    };
+    // The END picture of a form move: the start picture a moment later, at the hardest point. Checked for form before
+    // anything is filmed; wrong, it is made again with what was wrong said (`END_TRIES` pictures in all); still wrong, there is none (the cut goes standing).
+    const endFor = async (i) => {
+      const mv = moves[i], start = stills[i], refs = [start, coach ? coach.refs[0] : anchor]; let wrong = [];
+      for (let again = 0; again < END_TRIES; again++) {
+        const out = endOf(start, again), formFile = out.replace(/\.jpg$/, ".form.json");
+        if (!existsSync(out)) {
+          if (!within("images", 1)) return { file: null, why: `the cap of ${caps.images} image calls left none for the picture of its end position` };
+          spent.images++; onProgress({ stage: "still", line: i + 1, end: true }); log(`${label(i)}: the end position of ${moveLabel(mv)}${again ? ", once more" : ""}`);   // a later try is told what was wrong with the one before
+          const prompt = moveEndPrompt({ presenter, move: mv, wrong }); writeFileSync(out.replace(/\.jpg$/, ".prompt.txt"), prompt + "\n");
+          try { await models.image({ out, prompt, refs }); } catch (e) { if (!isRefusal(e)) throw e; log("  refused by Google's image model"); wrong = []; continue; }
+        }
+        if (!models.form) return { file: out };
+        let seen = readJson(formFile); if (!seen) { spent.checks++; seen = await models.form({ start, pic: out, move: mv }); writeFileSync(formFile, JSON.stringify(seen, null, 2) + "\n"); }
+        const j = judgeForm(seen, mv); if (j.ok) return { file: out };
+        log(`  the picture of the end position is not in proper form: ${j.why}`); wrong = j.wrong;
+      }
+      return { file: null, why: `the picture of its end position was not in proper form${wrong.length ? ` (${wrong.join("; ")})` : ""}` };
+    };
     const moveFor = async (i) => {
       if (moveMade.has(i)) return moveMade.get(i);
-      const mv = moves[i], base = moveBase(i, mv, stills[i]), mineM = (f) => f === `${base}.mp4` || f.startsWith(`${base}-take`), limit = takes + [...aside].filter(mineM).length;
+      const mv = moves[i], formed = !!mv.m.form; let end = null;
+      if (formed) { end = await endFor(i); if (!end.file) { const none = { file: null, passed: false, why: end.why }; moveMade.set(i, none); return none; } }
+      const base = moveBase(i, mv, stills[i]), mineM = (f) => f === `${base}.mp4` || f.startsWith(`${base}-take`), limit = takes + [...aside].filter(mineM).length;
       let take = 0, refused = 0; const judged = [];
       while (take < limit && !judged.some((x) => x.passed)) {
         take++; const file = join(store, `${base}${take > 1 ? `-take${take}` : ""}.mp4`), checkFile = file.replace(/\.mp4$/, ".check.json");
@@ -1896,17 +2058,27 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
           if (!within("seconds", MOVE_SECONDS)) { take--; break; }
           spent.seconds += MOVE_SECONDS; onProgress({ stage: "clip", line: i + 1, take, move: true }); log(`${label(i)}, the move, take ${take}: ${MOVE_SECONDS} s`);
           const prompt = moveOnlyPrompt({ presenter, move: mv }); writeFileSync(file.replace(/\.mp4$/, ".prompt.txt"), prompt + "\n");
-          try { await models.clip({ out: file, image: stills[i], prompt, seconds: MOVE_SECONDS }); filmedNow.set(file, MOVE_SECONDS); }
+          // A form move is filmed from its start picture to its end picture (the video model's first-and-last-frame mode).
+          try { await models.clip({ out: file, image: stills[i], ...(end ? { last: end.file } : {}), prompt, seconds: MOVE_SECONDS }); filmedNow.set(file, MOVE_SECONDS); }
           catch (e) { if (!isRefusal(e)) throw e; spent.seconds -= MOVE_SECONDS; take--; refused++; log(`  ${basename(file)}: refused by Google's video model under its content rules`); if (refused >= 2) break; continue; }
         }
         let seen = readJson(checkFile); if (!seen) { spent.checks++; seen = normalSeen(await models.watch(file, { move: mv })); writeFileSync(checkFile, JSON.stringify(seen, null, 2) + "\n"); }
         if (coach && seen.coach !== true) { seen.coach = true; writeFileSync(checkFile, JSON.stringify(seen, null, 2) + "\n"); }
+        // The form check on the clip's own last frame: the end position, as it was really filmed.
+        if (formed && models.form && seen.form == null) {
+          const lastFrame = file.replace(/\.mp4$/, ".end.png"); if (!existsSync(lastFrame)) ff(["-sseof", "-0.12", "-i", file, "-update", "1", lastFrame]);
+          spent.checks++; seen.form = await models.form({ start: stills[i], pic: lastFrame, move: mv }); writeFileSync(checkFile, JSON.stringify(seen, null, 2) + "\n");
+        }
         let j = judgeMove(seen, mv); if (!j.passed && ownerKeptClip(store, file)) j = { ...j, passed: true };
-        judged.push({ file, ...j }); log(`  ${basename(file)}: ${j.passed ? `${moveLabel(mv)}, done in silence` : j.why}`);
+        judged.push({ file, ...j }); log(`  ${basename(file)}: ${j.passed ? `${moveLabel(mv)}, ${formed ? "in proper form" : "done in silence"}` : j.why}`);
       }
       const best = judged.find((x) => x.passed) || judged[0] || null; let r = null;
-      if (best) { const frame = frameOf(best.file); if (!existsSync(frame)) ff(["-sseof", "-0.25", "-i", best.file, "-update", "1", frame]);
-        r = { file: best.file, frame, passed: best.passed, why: best.passed ? null : best.why, kind: best.passed ? null : best.kind, all: judged.map((x) => basename(x.file)), judged: judged.map((x) => ({ file: x.file, passed: x.passed })) }; }
+      if (best) {
+        // The frame the line's clip starts from: a form move comes back onto its start (the rep is the way there and the same frames backward), any other ends where it ended.
+        const frame = frameOf(best.file); if (!existsSync(frame)) ff(formed ? ["-i", best.file, "-frames:v", "1", "-update", "1", frame] : ["-sseof", "-0.25", "-i", best.file, "-update", "1", frame]);
+        const play = formed && best.passed ? (existsSync(repOf(best.file)) ? repOf(best.file) : makeRep(best.file)) : null;
+        r = { file: best.file, frame, ...(play ? { play } : {}), passed: best.passed, why: best.passed ? null : best.why, kind: best.passed ? null : best.kind, all: judged.map((x) => basename(x.file)), judged: judged.map((x) => ({ file: x.file, passed: x.passed })) };
+      } else if (formed) r = { file: null, passed: false, why: refused ? "its move was refused by Google's video model" : "its move could not be filmed" };
       else log(`  ${label(i)}: the move could not be filmed on its own: the cut is filmed the old way, the move and the line in one clip`);
       moveMade.set(i, r); return r;
     };
@@ -1919,7 +2091,10 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
       const say = saidIn(line, saidList), nameFor = (pic) => clipName(i, line, pic, area, perArea, saidNote(say));
       // A move cut is two clips — the move in silence, then the line from the move's last frame — unless a one-clip take of it already passed (that take stands: nothing on file is filmed again).
       const isMove = mv?.m.kind === "move", oneClip = isMove && [stills[i], altOf(stills[i])].some((pic) => takesOn(nameFor(pic)).some((f) => passedCheck(readJson(join(store, f.replace(/\.mp4$/, ".check.json"))), line, profile, say, mv) || !!ownerKeptClip(store, join(store, f))));
-      const split = isMove && !oneClip ? await moveFor(i) : null, two = !!split?.file, pic0 = two ? split.frame : stills[i], mvJ = two ? null : mv, seconds = (two ? clipSeconds(line) : cutSeconds(line, mv)) + (linkOnScreen(script) && i === said.length - 1 ? LINK_EXTRA : 0);
+      const split = isMove && !oneClip ? await moveFor(i) : null;
+      // A form move that could not be pictured or filmed in proper form is never cut in: the cut is filmed standing instead, now and on every later run.
+      if (isMove && !oneClip && mv.m.form && !(split?.file && split.passed)) { if (await goStanding(i, split?.why || "its move could not be filmed in proper form")) return clipFor(i, area, early); }
+      const two = !!split?.file, pic0 = two ? split.frame : stills[i], mvJ = two ? null : mv, seconds = (two ? lineAfterMove(line, mv) : cutSeconds(line, mv)) + (linkOnScreen(script) && i === said.length - 1 ? LINK_EXTRA : 0);
       // Takes the owner set aside (Film this line again) are counted and never used: each makes room for a fresh one.
       const mine = (f) => [pic0, altOf(pic0)].some((pic) => f === `${nameFor(pic)}.mp4` || f.startsWith(`${nameFor(pic)}-take`));
       const limit = takes + [...aside].filter(mine).length;
@@ -2030,7 +2205,7 @@ export async function makePresenterVideos({ gymDir, outDir, script, areas, offer
       const cuts = [], starts = [], seq = [];
       for (const [i, l] of lines.entries()) {
         // A move filmed as its own clip plays first, whole; the line's clip follows from the frame the move ended on.
-        const startAt = at; if (l.moveClip) { const md = Math.round(durationOf(l.moveClip.file) * 100) / 100; seq.push({ file: l.moveClip.file, from: 0, to: md }); at += md; }
+        const startAt = at; if (l.moveClip) { const mf = l.moveClip.play || l.moveClip.file, md = Math.round(durationOf(mf) * 100) / 100; seq.push({ file: mf, from: 0, to: md }); at += md; }
         // Where he speaks, measured from the sound; the clip is kept from a breath before to a breath after, and the captions follow the voice inside it.
         const sp = speechOf(l.file), from = Math.max(0, sp.start - (l.move?.m.kind === "move" && !l.moveClip ? MOVE_KEEP : LEAD)), to = Math.min(sp.duration, sp.end + (i === lines.length - 1 ? (linkOnScreen(script) ? LINK_HOLD : Math.max(END_HOLD, isZh(l.line || "") ? TAIL_ZH : 0)) : isZh(l.line || "") ? TAIL_ZH : TAIL)); cuts.push({ file: l.file, from: Math.round(from * 100) / 100, to: Math.round(to * 100) / 100 }); seq.push(cuts[i]); l.speech = { start: sp.start, end: sp.end, kept: [cuts[i].from, cuts[i].to] };
         // One picture of the block for each of its words, that word lit while it is said.
