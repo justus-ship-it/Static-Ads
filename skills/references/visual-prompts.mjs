@@ -181,6 +181,25 @@ export const CANDID = {
   coached: "CANDID: the coach is working with the client — watching closely, cueing, or with a hand ready to help — and the client is focused on the movement.",
 };
 /** Every photo: real equipment, used as it is meant to be (48-ad batch: a cable row with no machine). */
+/**
+ * Proper form in a workout photo (2026-12-01, with the videos' form sheets: the owner on the exercise videos — "the
+ * exercises are not proper form"). A scene that names one of these movements is asked for it the way a good coach
+ * teaches it — said as what the position IS, never as a fault to avoid. By the scene's own words; two movements at
+ * most; a portrait has none. The photo check already notes a movement done wrongly (kind "form": a note under the ad,
+ * never a refusal — the owner's bar for photos is "raise the average; selection is the final check").
+ */
+export const PHOTO_FORM = [
+  { re: /\bsquat/i, say: "a squat is deep: at its lowest the thighs are level with the floor, both heels are flat, the knees point where the toes point, the chest is up and the back is straight" },
+  { re: /\bdeadlift|\brdl\b|hip[- ]hinge/i, say: "a deadlift is a hip hinge: the hips pushed well back, the back flat and long from the head to the hips, the knees bent only a little, the weight close to the legs" },
+  { re: /\blunge/i, say: "a lunge is low: the back knee close to the floor, the front thigh level with the floor, the front knee over the ankle, the body upright" },
+  { re: /(overhead|shoulder|military)[- ]press|press(es|ing)? [a-z ]{0,24}overhead/i, say: "an overhead press at its top has both arms straight with the elbows locked out, the weights over the shoulders and the body upright, not leaning back" },
+  { re: /push[- ]?ups?|press[- ]?ups?/i, say: "a push-up is one straight line from the head to the heels, the hips neither sagging nor lifted, the hands under the shoulders" },
+  { re: /\bplank/i, say: "a plank is one straight line from the head to the heels, the hips neither sagging nor lifted" },
+  { re: /\bcurl/i, say: "in a curl the elbows stay at the sides of the ribs and the body stays upright" },
+  { re: /\brow(s|ing)?\b/i, say: "in a row the back is flat and the elbow is drawn back close to the body" },
+  { re: /\bswing/i, say: "a kettlebell swing is a hip hinge: the hips snap forward, the back stays flat, the arms stay long and the bell rises no higher than the chest" },
+];
+export const formClause = (scene) => { const hits = PHOTO_FORM.filter((x) => x.re.test(String(scene || ""))).slice(0, 2); return hits.length ? `FORM: the movement is shown the way a good coach teaches it — ${hits.map((h) => h.say).join("; ")}. Whatever moment of the movement the scene describes, the body and the load are where they belong at that moment.` : null; };
 export const REAL_CLAUSE = "REAL: everything could be photographed in a real gym. The equipment is complete and true to size, and it is used the way it is meant to be: each body rests on the seat, bench or floor that holds it, hands grip real handles, and the load sits where it does in the real exercise.";
 
 /** The 9:16 sibling of a chosen 1:1 photo (Step 8): the first attached photo is the scene itself. Anchoring
@@ -277,6 +296,8 @@ export function buildVisualPrompt({ treatment, scene, ratio = "1x1", photography
   if (attractive) lines.push(ATTRACTIVE_CLAUSE);
   if (Number.isInteger(age)) lines.push(portrait ? `AGE: ${people === 2 ? "the people are" : "the person is"} about ${age} years old. If the scene gives another age, this age wins.` : `AGE: the person training is about ${age} years old${setting === "coached" ? "; the coach is any adult age" : ""}. If the scene gives them another age, this age wins.`);
   lines.push(REAL_CLAUSE);
+  // Proper form, for a workout scene that names a movement it is written for.
+  if (!portrait) { const form = formClause(scene); if (form) lines.push(form); }
   // The workout shot guide is read from workout adverts (mid-rep, peak effort): a portrait has its own look.
   if (portrait) lines.push(PORTRAIT_SHOT, ...(BACKDROP_CLAUSE[backdrop] ? [BACKDROP_CLAUSE[backdrop]] : []));
   else lines.push(...shotClause(shotGuide, setting));

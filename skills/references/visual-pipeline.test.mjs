@@ -471,3 +471,20 @@ test("V21 a Gemini call that never answers is not a stopped run (2026-10-07: F45
   assert.deepEqual([calls, out?.fine], [2, true]);
   assert.match(logs[0], /no answer in time.*trying again/);
 });
+
+test("V22 proper form in a workout photo (2026-12-01): a scene that names a squat, a deadlift, a lunge, a press, a push-up, a plank, a curl, a row or a swing is asked for it the way a coach teaches it, as what the position is; two movements at most; a scene that names none, and a portrait, have no such line", async () => {
+  const { formClause, PHOTO_FORM } = await import("./visual-prompts.mjs");
+  assert.equal(PHOTO_FORM.length, 9);
+  assert.match(formClause("A woman at the bottom of a goblet squat, a kettlebell at her chest"), /^FORM: the movement is shown the way a good coach teaches it — a squat is deep: at its lowest the thighs are level with the floor, both heels are flat, .* Whatever moment of the movement the scene describes, the body and the load are where they belong at that moment\.$/);
+  assert.match(formClause("A man lowers a barbell in a Romanian deadlift"), /a deadlift is a hip hinge: the hips pushed well back, the back flat and long/);
+  assert.match(formClause("A coach watches a member pressing two dumbbells overhead"), /an overhead press at its top has both arms straight with the elbows locked out/);
+  assert.match(formClause("Walking lunges down the turf"), /a lunge is low: the back knee close to the floor/);
+  assert.deepEqual([formClause("Two friends laugh between sets by the water fountain"), formClause(""), formClause(null)], [null, null, null]);
+  assert.equal((formClause("A squat, then a lunge, then a push-up and a plank").match(/;/g) || []).length, 1, "two movements at most");
+  assert.doesNotMatch(formClause("A deep squat"), /\b(no|not|never|avoid|without)\b.*\bshallow\b/i, "said as what the position is");
+  const P = { style: "candid", people: "Singaporean adults", never: [] };
+  const withForm = buildVisualPrompt({ treatment: "t1-bottom-stack", scene: "A woman at the bottom of a squat on the gym floor", photography: P }).prompt, none = buildVisualPrompt({ treatment: "t1-bottom-stack", scene: "A woman rests on a bench with a towel", photography: P }).prompt;
+  assert.match(withForm, /\nFORM: the movement is shown the way a good coach teaches it — a squat is deep/); assert.doesNotMatch(none, /FORM:/);
+  const portrait = buildVisualPrompt({ treatment: "t1-bottom-stack", scene: "A woman stands at ease after her squat session, arms folded", photography: P, format: "studio-portrait", backdrop: "dark-wall", people: 1 }).prompt;
+  assert.doesNotMatch(portrait, /FORM:/);
+});
