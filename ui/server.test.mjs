@@ -2888,10 +2888,10 @@ test("U50 the mix (Phase 4, 2026-11-10): a gym's default mix is shares that sum 
     assert.deepEqual(await ev("cdMix('studio-portrait', 250); STATE.profile.creative_defaults.mix"), { "studio-portrait": 100 }, "never past 100");
     await ev("DIRTY = {}; true");
     await open("create", "!!document.querySelector('#bMix-studio-portrait')");
-    assert.deepEqual(await ev("(()=>{ const b = briefFromDraft(), g = b.generated; return [b.mix && b.mix.workout + b.mix['studio-portrait'] === g, b.mix && Math.abs(b.mix.workout - b.mix['studio-portrait']) <= 1, 'format' in b, document.querySelector('#bMixRest').textContent === (b.mix.workout + ' workout') || document.querySelector('#bMixRest').textContent === '']; })()"), [true, true, false, true], "half and half of the gym's photo count");
-    assert.deepEqual(await ev("bSet('generated', 6); bMixSet('studio-portrait', 2); [briefFromDraft().mix, document.querySelector('#bMixRest').textContent]"), [{ workout: 4, "studio-portrait": 2 }, "4 workout"]);
+    assert.deepEqual(await ev("(()=>{ const b = briefFromDraft(), g = b.generated; return [b.mix && b.mix.workout + b.mix['studio-portrait'] === g, b.mix && Math.abs(b.mix.workout - b.mix['studio-portrait']) <= 1, 'format' in b, document.querySelector('#bMixRest').textContent === (b.mix.workout + ' workout + ' + b.mix['studio-portrait'] + ' studio portraits')]; })()"), [true, true, false, true], "half and half of the gym's photo count");
+    assert.deepEqual(await ev("bSet('generated', 6); bMixSet('studio-portrait', 2); [briefFromDraft().mix, document.querySelector('#bMixRest').textContent]"), [{ workout: 4, "studio-portrait": 2 }, "4 workout + 2 studio portraits"]);
     assert.deepEqual(await ev("bMixSet('studio-portrait', 9); [briefFromDraft().format, 'mix' in briefFromDraft(), document.querySelector('#bMix-studio-portrait').value]"), ["studio-portrait", false, "6"], "never more portraits than photos: all six, so one kind");
-    assert.deepEqual(await ev("bMixSet('studio-portrait', 0); [briefFromDraft().format, 'mix' in briefFromDraft()]"), ["workout", false], "all workout, said: the gym's default is a mix");
+    assert.deepEqual(await ev("bMixSet('studio-portrait', 0); [briefFromDraft().format, 'mix' in briefFromDraft()]"), ["workout", false], "all workout, always said");
     await open("results", "!!document.querySelector('#rsMix')");
     assert.deepEqual(await ev("[document.querySelectorAll('#rsMix tbody tr').length, document.querySelector('#rsMixNow').textContent, /Use this mix|No change suggested/.test(document.querySelector('#rsMix').textContent)]"), [2, "50% workout photos · 50% studio portraits", true]);
   } finally { writeFileSync(pf, before); writeFileSync(sp, scenesBefore); }
@@ -5526,4 +5526,69 @@ test("U83 the cut with effects on the panel (2026-12-02): a sheet that is not re
     assert.deepEqual(await ev("[document.querySelector('#ftFxSay').dataset.plans, document.querySelector('#vsGo').textContent, /The agent plans the effects first/.test(document.querySelector('#gModal').textContent), /her own words, never reworded, never on her face/.test(document.querySelector('#gModal').textContent)]"), ["1", "Plan and cut", true, true]);
     await ev("document.querySelector('#gModal').innerHTML = ''; true");
   } finally { rmSync(join(g, "footage"), { recursive: true, force: true }); }
+});
+
+test("U84 half workout, half studio portraits by default (2026-12-02): a gym that has set no mix opens half and half over the kinds it has approved scenes for (none of a kind: left out), a batch planned before keeps its kinds, a directed batch is one kind; the photos open at ages 25 to 45; Generate Creatives has a slider under each count, three quick picks, a split that follows New photos until it is set, and − / + that keep counting while held", async () => {
+  const g = join(brands, GYM), pf = join(g, "gym-profile.json"), sp = join(g, "scenes.json"), old = join(g, "outputs", "mix-old");
+  await linkTestGym();
+  const before = readFileSync(pf, "utf-8"), profile = JSON.parse(before), scenesBefore = readFileSync(sp, "utf-8");
+  const P = (id, over = {}) => ({ id, audience: "any", format: "studio-portrait", pose: "upright", people: 1, age: "prime", backdrop: "seamless-colour", stance: "easy-posed", expression: "smile", eye_contact: true, scene: `A person in their thirties in a navy top standing relaxed with hands on hips and a warm smile, looking into the camera, against a seamless flat pink studio backdrop (${id}).`, ...over });
+  const check = async (brief) => (await call(`/api/client/${GYM}/batch/check`, { method: "POST", body: { brief } })).json();
+  try {
+    // A gym that has set neither a mix nor a kind.
+    const bare = { ...profile, creative_defaults: { ...profile.creative_defaults } }; delete bare.creative_defaults.mix; delete bare.creative_defaults.format;
+    writeFileSync(pf, JSON.stringify(bare, null, 2) + "\n");
+    let setup = await (await call(`/api/client/${GYM}/batch-setup`)).json();
+    assert.deepEqual([setup.mix, setup.photo_ages], [{ workout: 100 }, [25, 45]], "no approved portrait scene: all workout, never a refusal; the photos' ages open at 25 to 45");
+    const raw = { batch_id: "mix-standing", ...WORDS, free: false, generated: 4, real: [], looks_per_photo: 2, max_calls: 4, attempts: 1, scenes: null };
+    let c = await check(raw);
+    assert.deepEqual([c.errors, "mix" in c.brief, "format" in c.brief, c.summary.mix], [[], false, false, { workout: 4 }]);
+    // Portrait scenes approved: half and half, the odd photo a workout photo.
+    const lib = JSON.parse(scenesBefore);
+    writeFileSync(sp, JSON.stringify({ ...lib, scenes: [...lib.scenes, P("a-p-pink"), P("a-p-wall", { backdrop: "dark-wall", scene: "A person in their forties leaning one shoulder on a raw grey concrete wall, drinking from a clear water bottle, relaxed, in soft side light (a-p-wall)." })] }));
+    setup = await (await call(`/api/client/${GYM}/batch-setup`)).json();
+    assert.deepEqual(setup.mix, { workout: 50, "studio-portrait": 50 });
+    c = await check(raw);
+    assert.deepEqual([c.errors, c.brief.mix, c.summary.format], [[], { workout: 2, "studio-portrait": 2 }, "mixed"]);
+    c = await check({ ...raw, generated: 5, max_calls: 5 });
+    assert.deepEqual(c.brief.mix, { workout: 3, "studio-portrait": 2 });
+    c = await check({ ...raw, format: "workout" });
+    assert.deepEqual([c.errors, c.summary.mix], [[], { workout: 4 }], "what the brief says comes first");
+    // A directed batch is one kind of photograph: the default never makes it a mix.
+    c = await check({ ...raw, direction: { words: "older couples training together" } });
+    assert.deepEqual(["mix" in c.brief, c.summary.mix, c.errors.filter((e) => /cannot be a mix/.test(e))], [false, { workout: 4 }, []]);
+    // A batch whose photos were planned before the rule keeps the kinds it was planned with.
+    mkdirSync(old, { recursive: true }); writeFileSync(join(old, "visuals.json"), JSON.stringify({ visuals: [{ id: "g1" }, { id: "g2" }, { id: "g3" }, { id: "g4" }] }));
+    c = await check({ ...raw, batch_id: "mix-old" });
+    assert.deepEqual(["mix" in c.brief, c.summary.mix], [false, { workout: 4 }]);
+    // The page.
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || "page error"); return result.value; };
+    const open = async (hash, ready) => { const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u84${hash.replace(/\W/g, "")}#/${GYM}/${hash}` }, sessionId); await loaded; const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); };
+    const slide = (id, v) => ev(`(async()=>{ const el = document.querySelector('${id}'); el.value = ${v}; el.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r=>setTimeout(r, 60)); return true; })()`);
+    const on = "[...document.querySelectorAll('#bMixQuick-studio-portrait .chip.on')].map(c=>c.dataset.q)";
+    await open("defaults", "!!document.querySelector('#cdMix-studio-portrait')");
+    assert.deepEqual(await ev("[document.querySelector('#cdMix-studio-portrait').value, /half workout photos, half studio portraits/.test(document.querySelector('#cdMixStanding')?.textContent || '')]"), ["50", true]);
+    await open("create", "!!document.querySelector('#bMixR-studio-portrait') && !!document.querySelector('#bMixRest').textContent");
+    await slide("#bGenR", 30);
+    assert.deepEqual(await ev(`[B.draft.age_min, B.draft.age_max, document.querySelector('#bAgeHint').textContent, B.draft.mix_follow, document.querySelector('#bGen').value, document.querySelector('#bMix-studio-portrait').value, document.querySelector('#bMixR-studio-portrait').max, document.querySelector('#bMixRest').textContent, ${on}, briefFromDraft().mix, briefFromDraft().age_range]`),
+      [25, 45, "Most near 35, fewer toward the ends", true, "30", "15", "30", "15 workout + 15 studio portraits", ["half"], { workout: 15, "studio-portrait": 15 }, [25, 45]], "opens half and half at 25 to 45");
+    // New photos by its slider: the split follows while it is still the gym's own.
+    await slide("#bGenR", 20);
+    assert.deepEqual(await ev("[document.querySelector('#bGen').value, document.querySelector('#bMix-studio-portrait').value, document.querySelector('#bMixRest').textContent, /follows New photos/.test(document.querySelector('#bMixNote').textContent)]"), ["20", "10", "10 workout + 10 studio portraits", true]);
+    // The portraits by their slider: his now, and it stays his.
+    await slide("#bMixR-studio-portrait", 4);
+    assert.deepEqual(await ev(`[B.draft.mix_follow, briefFromDraft().mix, document.querySelector('#bMix-studio-portrait').value, ${on}, document.querySelector('#bMixNote').textContent]`), [false, { workout: 16, "studio-portrait": 4 }, "4", [], ""]);
+    await slide("#bGenR", 40);
+    assert.deepEqual(await ev("[briefFromDraft().mix, document.querySelector('#bMixR-studio-portrait').max]"), [{ workout: 36, "studio-portrait": 4 }, "40"]);
+    // One click each.
+    assert.deepEqual(await ev(`bMixQuick('studio-portrait','all'); [briefFromDraft().format, 'mix' in briefFromDraft(), ${on}]`), ["studio-portrait", false, ["all"]]);
+    assert.deepEqual(await ev(`bMixQuick('studio-portrait','none'); [briefFromDraft().format, 'mix' in briefFromDraft(), ${on}]`), ["workout", false, ["none"]], "all workout is said on the brief");
+    assert.deepEqual(await ev(`bMixQuick('studio-portrait','half'); [briefFromDraft().mix, ${on}]`), [{ workout: 20, "studio-portrait": 20 }, ["half"]]);
+    // Hold − and it keeps counting; one press is one step.
+    assert.deepEqual(await ev(`(async()=>{ const b = [...document.querySelectorAll('.stepper button')].find(x=>x.getAttribute('onclick')==="bStep('generated',-1)"); b.click(); const one = document.querySelector('#bGen').value; b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); await new Promise(r=>setTimeout(r, 900)); window.dispatchEvent(new PointerEvent('pointerup')); const held = Number(document.querySelector('#bGen').value); await new Promise(r=>setTimeout(r, 300)); return [one, held <= 36, Number(document.querySelector('#bGen').value) === held, document.querySelector('#bGenR').value === String(held)]; })()`), ["39", true, true, true]);
+    // A batch directed by words, with the split still the gym's own: one kind.
+    assert.deepEqual(await ev("(async()=>{ B.draft.mix_follow = true; bSet('generated', 10); bSet('direction_words', 'older couples training together'); await new Promise(r=>setTimeout(r, 60)); const b = briefFromDraft(); return [b.format, 'mix' in b, /one kind of photograph/.test(document.querySelector('#bMixNote').textContent)]; })()"), ["workout", false, true]);
+    await ev("B.draft = null; B.touched = false; true");
+  } finally { writeFileSync(pf, before); writeFileSync(sp, scenesBefore); rmSync(old, { recursive: true, force: true }); }
 });

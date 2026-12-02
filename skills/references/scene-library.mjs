@@ -43,8 +43,25 @@ export const SCENE_FORMATS = {
 export const formatOf = (s) => (s && SCENE_FORMATS[s.format] ? s.format : "workout");
 
 // ── the mix (Phase 4, 2026-11-10): how a batch's photos are shared between the formats ──
-/** A gym's mix when it has set none: every photo a workout photo, as before formats. Shares are whole percents that sum to 100. */
-export const DEFAULT_MIX = Object.freeze({ workout: 100 });
+/** A gym's mix when it has set none: half workout photos, half studio portraits (the owner's rule, 2026-12-02 — a batch of 30
+ *  had come out as 30 workout photos because the default was all workout). Shares are whole percents that sum to 100. */
+export const DEFAULT_MIX = Object.freeze({ workout: 50, "studio-portrait": 50 });
+/** The kinds of photograph a gym can make now for an audience: those with a live, approved scene that audience draws from
+ *  (the planner's own pool: a gendered callout its own scenes and the mixed ones, an ungendered one the mixed ones).
+ *  No audience yet (`null`: a form not filled in): a scene for anyone counts. */
+export function formatsReady(scenes, audience = "any") {
+  const live = (scenes || []).filter((s) => s && !isRetired(s) && !isDraft(s));
+  const fits = (s) => audience == null || !s.audience || s.audience === "any" || (audience !== "any" && s.audience === audience);
+  return Object.keys(SCENE_FORMATS).filter((f) => live.some((s) => formatOf(s) === f && fits(s)));
+}
+/** The standing default over the kinds a gym can make (`has`: a list of formats; null = not known, the default whole).
+ *  A default nobody chose never asks for a kind with no approved scene: that kind is left out until one is approved,
+ *  and a gym with no scenes at all reads as all workout, as it always did. */
+export function standingMix(has = null) {
+  if (!Array.isArray(has)) return { ...DEFAULT_MIX };
+  const live = Object.fromEntries(Object.entries(DEFAULT_MIX).filter(([f]) => has.includes(f)));
+  return Object.keys(live).length ? allocateMix(live, 100) : { workout: 100 };
+}
 /** What is wrong with a mix. Shares (`counts: false`): whole percents 0–100 summing to 100. Counts: whole photos, summing to `total` when given. */
 export function mixProblems(mix, { counts = false, total = null } = {}) {
   if (!mix || typeof mix !== "object" || Array.isArray(mix)) return ["the mix maps each kind of photograph to its share"];

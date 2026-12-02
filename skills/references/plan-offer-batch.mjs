@@ -56,7 +56,7 @@ import { MERGED, MERGED_NO_RUN } from "./merge-batches.mjs";
 import { generateVisuals, assess, makeCompositor, checkPicture } from "./generate-visuals.mjs";
 import { makePixelTools } from "./clean-photo.mjs";
 import { whoIn } from "./scene-library.mjs";
-import { ROOMS, SCENE_OPTIONAL_TAGS, SCENE_TAGS, PORTRAIT_TAGS, SCENE_FORMATS, formatOf, mixProblems, allocateMix, mixName, MAX_SCENE_PEOPLE, sceneProblems, sceneWarnings, loadScenes, readLibrary, isRetired, isDraft, approveScenes } from "./scene-library.mjs";
+import { ROOMS, SCENE_OPTIONAL_TAGS, SCENE_TAGS, PORTRAIT_TAGS, SCENE_FORMATS, formatOf, formatsReady, mixProblems, allocateMix, mixName, MAX_SCENE_PEOPLE, sceneProblems, sceneWarnings, loadScenes, readLibrary, isRetired, isDraft, approveScenes } from "./scene-library.mjs";
 import { draftScenes, validateDirection } from "./refresh-scenes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -690,13 +690,33 @@ export async function renderBatchVideos(browser, { brandDir, out, brief, profile
 }
 
 /** A batch's photos per format: the brief's own mix (counts), else all of its one format, else the gym's default shares
- *  (Ad defaults → mix, or its one format) turned into photos by `allocateMix`. No generated photos: {}. */
-export function batchMix(brief, profile = null) {
+ *  (Ad defaults → mix, or its one format; a gym that has set neither: half workout, half studio portraits, over the kinds
+ *  it has approved scenes for — `has`) turned into photos by `allocateMix`. A directed batch is one kind of photograph, so
+ *  a default that would mix gives it the larger share's kind (workout on a tie). No generated photos: {}. */
+export function batchMix(brief, profile = null, { has = null, made = null } = {}) {
   const g = brief?.generated ?? 0;
   if (!g) return {};
   if (brief.mix && !mixProblems(brief.mix, { counts: true, total: g }).length) return Object.fromEntries(Object.entries(brief.mix).filter(([, n]) => n > 0));
   if (SCENE_FORMATS[brief.format]) return { [brief.format]: g };
-  return allocateMix(mixOf(profile), g);
+  // A batch whose photos are planned already keeps the kinds it was planned with: a brief that names none was read by
+  // the default of its day (all workout until 2026-12-02), and a later default must not re-plan it on Run again.
+  if (made && Object.keys(made).length) return allocateMix(made, g);
+  const m = allocateMix(mixOf(profile, { has }), g);
+  if (brief.direction && (brief.direction.words || brief.direction.reference) && Object.keys(m).length > 1) { const top = Object.keys(SCENE_FORMATS).filter((f) => m[f]).sort((a, b) => m[b] - m[a])[0]; return { [top]: g }; }
+  return m;
+}
+/** The photos per kind a batch's plan on disk holds (visuals.json), or null when nothing is planned yet. */
+export function madeMix(out) {
+  try { const vs = JSON.parse(readFileSync(join(out, "visuals.json"), "utf-8")).visuals || []; if (!vs.length) return null; const m = {}; for (const v of vs) { const f = SCENE_FORMATS[v.format] ? v.format : "workout"; m[f] = (m[f] || 0) + 1; } return m; } catch { return null; }
+}
+/** The kinds of photograph a brief's batch can be made in now: from the brief's own scenes when it carries them, else
+ *  the gym's library (live, approved, for the callout's audience). Never throws: no library reads as none. */
+export function readyKinds(brandDir, brief, { scenesPath = null } = {}) {
+  try {
+    const audience = brief == null ? null : sceneAudience(brief?.audience, brief?.scene_audience); // no brief yet (the form's opening state): whoever the scenes are for
+    if (Array.isArray(brief?.scenes)) return formatsReady(brief.scenes, audience);
+    return formatsReady(readLibrary(scenesPath || join(brandDir, "scenes.json")).scenes, audience);
+  } catch { return []; }
 }
 
 export function progressWriter(out, base) {
@@ -751,7 +771,7 @@ export async function runBatch({ brandDir, brief, outDir = null, dryRun = false,
   if (brief.format != null && !SCENE_FORMATS[brief.format]) throw new Error(`the brief cannot run:\n- format "${brief.format}" is not one of ${Object.keys(SCENE_FORMATS).join(", ")}`);
   // The mix (Phase 4): photos per format — the brief's own counts, else all of the brief's one format, else the gym's
   // default shares (Ad defaults) turned into photos. `format` names the one kind when there is one, else "mixed".
-  const mix = batchMix(brief, profile), format = mixName(mix) || brief.format || "workout";
+  const mix = batchMix(brief, profile, { has: readyKinds(brandDir, brief, { scenesPath }), made: madeMix(out) }), format = mixName(mix) || brief.format || "workout";
   const made = madeShape(out);
   const ratio = made || brief.ratio || profile.creative_defaults?.ratio || CREATIVE_DEFAULTS.ratio;
   const exclude = excludeFromProfile(profile.creative, { ratio, catalogue, made: madeLayouts(out) });

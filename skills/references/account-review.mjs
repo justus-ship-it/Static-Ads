@@ -22,7 +22,7 @@ import { fileURLToPath } from "url";
 import { whatWins, whatWinsAcross, nextWave, mixSuggestion, refreshGym, gymRowsRead, inScope, inTrack, isActive, valueOf, pictureKey, sceneKindOf, sceneGuideFrom, CHEAP } from "./what-wins.mjs";
 import { gymTextRows } from "./meta-results.mjs";
 import { readCreatives, unreadCount } from "./read-creatives.mjs";
-import { ROOMS, SCENE_OPTIONAL_TAGS, SCENE_FORMATS, SCENE_TAGS, PORTRAIT_TAGS, allocateMix, formatOf, loadScenes, isDraft, isRetired } from "./scene-library.mjs";
+import { ROOMS, SCENE_OPTIONAL_TAGS, SCENE_FORMATS, SCENE_TAGS, PORTRAIT_TAGS, allocateMix, formatOf, formatsReady, loadScenes, isDraft, isRetired } from "./scene-library.mjs";
 import { mixOf, MAX_PHOTOS, CREATIVE_DEFAULTS } from "./client-config.mjs";
 import { scenePool, shows, sceneAudience, leanName, MAX_LEANS, LEAN_SHARE } from "./plan-offer-batch.mjs";
 export { readLedger as ledgerOf };
@@ -159,6 +159,8 @@ export function lastBrief(gymDir) {
   all.sort((a, b) => (b.day > a.day ? 1 : b.day < a.day ? -1 : b.at - a.at));
   return all[0] || null;
 }
+/** The kinds of photograph a gym has approved scenes for (the mixed-audience pool): what its default mix is shared over. */
+const kindsReady = (gymDir) => { try { return formatsReady(readJson(join(gymDir, "scenes.json"))?.scenes || [], null); } catch { return []; } };
 /**
  * The next batch, pre-filled: { brief, reasons[], left[] }. `brief` carries only what the review decides — offer,
  * locations, audience (the owner's last words), generated, mix (photos per kind), cards, lean — Create fills the rest
@@ -178,7 +180,7 @@ export function suggestBrief(gymDir, { rows = gymRowsRead(gymDir), every = rows,
   if (offers.length) reasons.push({ field: "offer", text: `Running now: ${offers.map((o) => `${o.value} (${o.leads} leads at ${money(o.cost_per_lead, currency)})`).join(", ")}.` });
 
   const generated = Math.max(0, Math.min(MAX_PHOTOS, Number.isInteger(cd.generated) ? cd.generated : CREATIVE_DEFAULTS.generated)); // the gym's Ad default, inside what a batch may make (a fixed 12 until 2026-11-17)
-  const shares = mix?.changed ? mix.suggested : mix?.current || mixOf(profile);
+  const shares = mix?.changed ? mix.suggested : mix?.current || mixOf(profile, { has: kindsReady(gymDir) });
   const photos = generated ? allocateMix(shares, generated) : {};
   if (generated) reasons.push({ field: "mix", text: `${Object.entries(photos).map(([f, n]) => `${n} ${f.replace("-", " ")}`).join(", ")} — ${mix?.changed ? `the suggested mix. ${(mix.reasons || []).join(" ")}` : "this gym's mix as it is."}` });
 
@@ -441,7 +443,7 @@ export function buildReview(gymDir, { brandsDir = resolve(gymDir, ".."), now = n
   const rows = gymRowsRead(gymDir), running = rows.filter(isActive);
   const has30 = (r) => r.leads_30d != null || r.spend_30d != null, d30all = rows.filter(has30), s30 = round2(sum(d30all, "spend_30d")), l30 = sum(d30all, "leads_30d"), d30 = !s30 && !l30 && sum(running, "spend") > 0 ? [] : d30all; // an export's rows carry no 30-day figure: say nothing rather than nought
   const wins = whatWins(gymDir, { currency, scope: "active", track: "stills", now });
-  const mix = mixSuggestion(gymDir, { formats: Object.keys(SCENE_FORMATS), current: mixOf(profile), currency, now });
+  const mix = mixSuggestion(gymDir, { formats: Object.keys(SCENE_FORMATS), current: mixOf(profile, { has: kindsReady(gymDir) }), currency, now });
   let next = [], across = null;
   try { const A = whatWinsAcross(brandsDir, { scope: "recent", track: "stills", now }); next = nextWave(gym, A, { currency }); across = { gyms: A.gyms.length, leads: A.leads }; } catch { next = []; }
   // Which copy wins: the text options' own numbers, the best lead-getter first.

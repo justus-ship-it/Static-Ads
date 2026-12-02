@@ -51,7 +51,8 @@ test("SP1 a scene has a format: workout unless it says otherwise; a studio portr
   assert.deepEqual(libraryStatus({ approved: true, scenes: [WORKOUT, portrait("p1", { setting: "solo" }), portrait("p2", { audience: "any" }), portrait("p3", { draft: true })] }).formats, { workout: { total: 1, counts: { women: 1 } }, "studio-portrait": { total: 2, counts: { women: 1, any: 1 } } });
   // The gym's default.
   const p = PROFILE_STARTER("testgym", "Test Gym", "SG");
-  assert.equal(CREATIVE_DEFAULTS.format, "workout");
+  assert.equal(CREATIVE_DEFAULTS.format, undefined, "a new gym names no kind: it takes the standing mix (2026-12-02)");
+  assert.equal(p.creative_defaults.format, undefined);
   assert.deepEqual(validateProfile({ ...p, creative_defaults: { ...p.creative_defaults, format: "studio-portrait" } }).errors, []);
   assert.deepEqual(validateProfile({ ...p, creative_defaults: { ...p.creative_defaults, format: "poster" } }).errors.filter((e) => /format/.test(e)), ["creative_defaults.format must be one of workout, studio-portrait"]);
 });
@@ -206,13 +207,25 @@ test("SP5 the per-format guide, by rule: among the gym's own still ads read as t
 });
 
 // ── Phase 4: the mix ──────────────────────────────────────────────────────
-import { DEFAULT_MIX, mixProblems, allocateMix, mixName } from "./scene-library.mjs";
+import { DEFAULT_MIX, mixProblems, allocateMix, mixName, standingMix, formatsReady } from "./scene-library.mjs";
 import { mixOf } from "./client-config.mjs";
 import { batchMix, validateBrief as validateBatchBrief } from "./plan-offer-batch.mjs";
 import { mixSuggestionFrom, MIX_STEP, MIX_FLOOR, MIX_CAP } from "./what-wins.mjs";
 
 test("SP6 the mix: shares that sum to 100 on the profile, photos that sum to the batch on a brief; shares become whole photos by the largest remainders; a brief's own mix, else its one format, else the gym's default; a mix and a format together, or a directed mix, are refused", () => {
-  assert.deepEqual(DEFAULT_MIX, { workout: 100 });
+  // A gym that has set no mix: half workout photos, half studio portraits (the owner's rule, 2026-12-02) — over the kinds
+  // it has approved scenes for, so a default nobody chose never asks for a kind it cannot make.
+  assert.deepEqual(DEFAULT_MIX, { workout: 50, "studio-portrait": 50 });
+  assert.deepEqual([standingMix(), standingMix(["workout", "studio-portrait"]), standingMix(["workout"]), standingMix(["studio-portrait"]), standingMix([])],
+    [{ workout: 50, "studio-portrait": 50 }, { workout: 50, "studio-portrait": 50 }, { workout: 100 }, { "studio-portrait": 100 }, { workout: 100 }]);
+  { const S = (id, format, audience, more = {}) => ({ id, format, audience, ...more });
+    const lib = [S("a", "workout", "women"), S("b", "workout", "any"), S("c", "studio-portrait", "women"), S("d", "studio-portrait", "any", { draft: true }), S("e", "studio-portrait", "men", { status: "retired" })];
+    assert.deepEqual(formatsReady(lib, "women"), ["workout", "studio-portrait"], "a gendered callout draws on its own scenes and the mixed ones");
+    assert.deepEqual(formatsReady(lib, "any"), ["workout"], "an ungendered one on the mixed ones: a draft or a retired scene is none");
+    assert.deepEqual(formatsReady(lib, "men"), ["workout"]); assert.deepEqual(formatsReady([], "any"), []);
+    assert.deepEqual(formatsReady(lib, null), ["workout", "studio-portrait"], "no audience yet: a scene for anyone counts"); }
+  assert.deepEqual(mixOf({}), { workout: 50, "studio-portrait": 50 }); assert.deepEqual(mixOf({}, { has: ["workout"] }), { workout: 100 });
+  assert.deepEqual(mixOf({ creative_defaults: { mix: { workout: 80, "studio-portrait": 20 } } }, { has: ["workout"] }), { workout: 80, "studio-portrait": 20 }, "a mix the gym set itself is never cut down");
   assert.deepEqual(mixProblems({ workout: 50, "studio-portrait": 50 }), []);
   assert.deepEqual(mixProblems({ workout: 60, "studio-portrait": 30 }), ["the mix's shares must add up to 100 (they add up to 90)"]);
   assert.deepEqual(mixProblems({ workout: 50, poster: 50 }), ['mix: "poster" is not one of workout, studio-portrait']);
@@ -232,7 +245,8 @@ test("SP6 the mix: shares that sum to 100 on the profile, photos that sum to the
   assert.deepEqual([mixName({ workout: 3 }), mixName({ "studio-portrait": 2, workout: 0 }), mixName({ workout: 1, "studio-portrait": 1 }), mixName({})], ["workout", "studio-portrait", "mixed", null]);
   // The gym's default.
   const p = PROFILE_STARTER("testgym", "Test Gym", "SG");
-  assert.deepEqual(mixOf(p), { workout: 100 });
+  assert.deepEqual(mixOf(p), { workout: 50, "studio-portrait": 50 }, "a new gym: half and half"); assert.deepEqual(mixOf(p, { has: ["workout"] }), { workout: 100 }, "with workout scenes only, all workout");
+  assert.deepEqual(mixOf({ creative_defaults: { format: "workout" } }, { has: ["workout", "studio-portrait"] }), { workout: 100 }, "a gym that chose workout keeps it");
   assert.deepEqual(mixOf({ creative_defaults: { format: "studio-portrait" } }), { "studio-portrait": 100 }, "Phase 3's one format still reads");
   assert.deepEqual(mixOf({ creative_defaults: { format: "workout", mix: { workout: 40, "studio-portrait": 60 } } }), { workout: 40, "studio-portrait": 60 }, "the mix wins");
   assert.deepEqual(validateProfile({ ...p, creative_defaults: { ...p.creative_defaults, mix: { workout: 40, "studio-portrait": 60 } } }).errors, []);
@@ -243,7 +257,16 @@ test("SP6 the mix: shares that sum to 100 on the profile, photos that sum to the
   assert.deepEqual(batchMix({ generated: 6, format: "studio-portrait" }, gym), { "studio-portrait": 6 }, "the brief's one format");
   assert.deepEqual(batchMix({ generated: 6, mix: { workout: 5, "studio-portrait": 1 } }, gym), { workout: 5, "studio-portrait": 1 }, "the brief's own counts");
   assert.deepEqual(batchMix({ generated: 4, mix: { workout: 4, "studio-portrait": 0 } }, gym), { workout: 4 });
-  assert.deepEqual([batchMix({ generated: 0 }, gym), batchMix({ generated: 3 }, null)], [{}, { workout: 3 }]);
+  assert.deepEqual([batchMix({ generated: 0 }, gym), batchMix({ generated: 3 }, null, { has: ["workout"] })], [{}, { workout: 3 }]);
+  // No mix on the gym: half and half, the odd photo to workout; a kind with no approved scene left out; a directed batch
+  // is one kind; and a batch whose photos are planned already keeps the kinds it was planned with.
+  assert.deepEqual(batchMix({ generated: 30 }, {}, { has: ["workout", "studio-portrait"] }), { workout: 15, "studio-portrait": 15 });
+  assert.deepEqual(batchMix({ generated: 7 }, null), { workout: 4, "studio-portrait": 3 });
+  assert.deepEqual(batchMix({ generated: 30 }, {}, { has: [] }), { workout: 30 });
+  assert.deepEqual(batchMix({ generated: 30, direction: { words: "older couples" } }, {}, { has: ["workout", "studio-portrait"] }), { workout: 30 });
+  assert.deepEqual(batchMix({ generated: 10, direction: { words: "x" } }, { creative_defaults: { mix: { workout: 20, "studio-portrait": 80 } } }), { "studio-portrait": 10 });
+  assert.deepEqual(batchMix({ generated: 30 }, {}, { has: ["workout", "studio-portrait"], made: { workout: 30 } }), { workout: 30 }, "planned before the rule: still all workout on Run again");
+  assert.deepEqual(batchMix({ generated: 12, format: "studio-portrait" }, {}, { made: { workout: 12 } }), { "studio-portrait": 12 }, "what the brief says still comes first");
   const brief = { batch_id: "mix-test", offer: "6 Week Reset", locations: ["BISHAN"], generated: 4, real: [], max_calls: 4, scenes: null };
   assert.deepEqual(validateBatchBrief({ ...brief, mix: { workout: 2, "studio-portrait": 2 } }), []);
   assert.deepEqual(validateBatchBrief({ ...brief, mix: { workout: 2, "studio-portrait": 1 } }), ["the mix's photos (3) must add up to the batch's generated photos (4)"]);

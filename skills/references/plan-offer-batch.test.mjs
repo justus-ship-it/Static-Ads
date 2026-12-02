@@ -966,13 +966,21 @@ test("B13 a batch is made in one format (Phase 3, 2026-11-10): a studio-portrait
       assert.equal(g.refs, gym ? 1 : 0, "the room reference rides only on the photo that shows the room");
       assert.equal(/reference photo is the real gym/.test(g.prompt), gym);
     }
-    // No format on the brief: a workout batch, from the workout scenes only.
+    // A workout batch: from the workout scenes only.
     gen.length = 0;
     const { format, must_show, ...plain } = brief;
-    const w = await runBatch({ brandDir: dir, brief: { ...plain, batch_id: "workouts" }, deps, log: () => {} });
+    const w = await runBatch({ brandDir: dir, brief: { ...plain, format: "workout", batch_id: "workouts" }, deps, log: () => {} });
     assert.equal(w.batch.format, "workout");
     assert.ok(w.batch.photos.every((p) => p.format === "workout" && !/^m-p-/.test(p.scene_id)) && w.batch.ads.every((a) => a.format === "workout"));
     assert.ok(gen.every((g) => !/editorial portrait/.test(g.prompt) && g.refs === 1));
+    // No kind on the brief and none on the gym (2026-12-02): half workout, half studio portraits, the odd photo a workout
+    // photo — and a batch whose photos are planned already keeps the kinds it was planned with, whatever the default is now.
+    const half = await runBatch({ brandDir: dir, brief: { ...plain, batch_id: "by-standing" }, deps, log: () => {} });
+    const kinds = (b) => b.photos.filter((x) => x.format).reduce((m, x) => ({ ...m, [x.format]: (m[x.format] || 0) + 1 }), {});
+    assert.equal(half.batch.format, "mixed");
+    assert.ok(kinds(half.batch).workout >= kinds(half.batch)["studio-portrait"] && kinds(half.batch).workout - kinds(half.batch)["studio-portrait"] <= 1, JSON.stringify(kinds(half.batch)));
+    const again = await runBatch({ brandDir: dir, brief: { ...plain, batch_id: "workouts" }, deps, log: () => {} });
+    assert.equal(again.batch.format, "workout", "planned as workout photos: still workout photos on a run that names no kind");
     // The gym's Ad default stands in for a brief that names none.
     const pf = join(dir, "gym-profile.json"), profile = JSON.parse(readFileSync(pf, "utf-8"));
     writeFileSync(pf, JSON.stringify({ ...profile, creative_defaults: { ...(profile.creative_defaults || {}), format: "studio-portrait" } }));

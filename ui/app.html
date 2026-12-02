@@ -173,6 +173,8 @@
   .stepper{display:inline-flex;align-items:center;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;background:var(--surface)}
   .stepper button{border:none;border-radius:0;padding:6px 12px;color:var(--dim);background:var(--surface-2)} .stepper button:hover{background:var(--accent-soft);color:var(--navy)}
   .stepper input{border:none;width:56px;text-align:center;font-weight:700;padding:6px 0;box-shadow:none;border-radius:0;-moz-appearance:textfield} .stepper input::-webkit-inner-spin-button{display:none}
+  .slide{display:block;width:190px;margin:8px 0 2px;padding:0;border:none;box-shadow:none;background:transparent;accent-color:var(--navy);cursor:pointer}
+  .quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px} .quick .chip{padding:3px 10px;font-size:12px} .quick .chip.on{background:var(--navy);border-color:var(--navy);color:#fff}
   .thumbs{display:flex;gap:8px;flex-wrap:wrap}
   .thumbs label{margin:0;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;color:var(--text);font-weight:500}
   .thumbs img{width:118px;height:78px;object-fit:cover;border-radius:6px;border:2px solid var(--line)}
@@ -1004,7 +1006,8 @@ async function viewDefaults(v, seq=VIEW_SEQ){
     ${(()=>{ const mx = profileMix(D), others = Object.keys(FORMAT_NAMES).filter(f=>f!=='workout'), w = 100 - others.reduce((a,f)=>a+(mx[f]||0),0);
       return others.map(f=>`<div class="row" style="gap:8px;align-items:center;margin-top:6px"><input type="number" id="cdMix-${f}" min="0" max="100" step="10" style="width:76px" value="${mx[f]||0}" oninput="cdMix('${f}',this.value)"><span>% ${esc(FORMAT_PLURAL[f])} <span class="hint" style="font-weight:400">· one person or a pair at ease on a plain backdrop or in front of the blurred gym</span></span></div>`).join('')
         + `<div class="hint" id="cdMixRest" style="margin-top:6px">The rest, ${w}%, are workout photos: people training in the gym, caught mid-movement.</div>`; })()}
-    <p class="hint" style="margin:6px 0 12px">Create starts every batch from this mix and lets you change the counts. Results suggests a change when one kind earns leads clearly cheaper. Each kind has its own scenes on Draft Scenes.</p>
+    ${D.mix || D.format ? '' : `<p class="hint" id="cdMixStanding" style="margin:6px 0 0">This gym has set no mix of its own, so it takes the standard: half workout photos, half studio portraits. A kind with no approved scene is left out until one is approved.</p>`}
+    <p class="hint" style="margin:6px 0 12px">Generate Creatives starts every batch from this mix and lets you change the counts. Results suggests a change when one kind earns leads clearly cheaper. Each kind has its own scenes on Draft Scenes.</p>
     <div class="grid">${num('generated','New photos per batch',0,LIM.photos)}${num('looks_per_photo','Looks per photo',1,6)}${num('attempts','Tries per photo',1,5)}${num('max_calls','Most image calls',0,LIM.calls,'new photos × tries')}</div>
     <label style="display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text);margin-top:12px"><input type="checkbox" style="width:auto;margin:0" ${D.spread!==false?'checked':''} onchange="setP('creative_defaults.spread',this.checked)"> Spread across exercises, ages, settings and equipment</label>
     <label>Real photos in every batch <span class="hint" style="font-weight:400">· none unless you tick one: a ticked photo of the room becomes an ad with the words set on it. The room reference is separate and needs no tick.</span></label>
@@ -1595,7 +1598,8 @@ function freshDraft(){
     // The videos are the gym's own counts (Ad defaults → Videos a batch opens with): talking and with exercises together, of which with exercises, and white paper.
     cards: { review:0, statement:0, timeline:0 }, videos: (cd.videos?.presenter||0) + (cd.videos?.active||0), videos_active: cd.videos?.active||0, videos_paper: cd.videos?.paper||0,
     look: cd.look || 'reference', mix: (()=>{ const m = allocMix(B.setup.mix || profileMix(cd), cd.generated ?? 30); delete m.workout; return m; })(),
-    age_min: (B.setup.photo_ages||[25,60])[0], age_max: (B.setup.photo_ages||[25,60])[1] };
+    mix_follow: true, // until the owner sets the split, the other kinds follow the gym's shares as New photos changes
+    age_min: (B.setup.photo_ages||PHOTO_AGES)[0], age_max: (B.setup.photo_ages||PHOTO_AGES)[1] };
 }
 /** Whether the review has something to open a brief with: a last batch's words, a lean, a card to test, or a step in the mix. */
 /** Whether the review has something for a new brief: a lean, a card to test, a step in the mix — or results to read beside the owner's last words. */
@@ -1609,7 +1613,7 @@ function applySuggestion(R, { whole = true } = {}){
   if (whole){
     d.offer = s.offer || ''; if ((s.locations||[]).length) d.locations = s.locations.slice(0, B.setup.maxLocations||4); d.audience = s.audience ?? '';
     if (Number.isInteger(s.generated)) d.generated = s.generated;
-    d.mix = Object.fromEntries(kinds.filter(([f])=>!needs.has(f)));
+    d.mix = Object.fromEntries(kinds.filter(([f])=>!needs.has(f))); d.mix_follow = false;
     d.cards = { review:0, statement:0, timeline:0, ...(s.cards||{}) };
     if (s.words_weight) d.words_weight = s.words_weight;
   }
@@ -1651,7 +1655,10 @@ function draftMix(d, generated){
   const out = {}; let left = generated;
   for (const f of Object.keys(FORMAT_NAMES).filter(f=>f!=='workout')){ const n = Math.max(0, Math.min(left, Math.round(Number(d.mix?.[f])||0))); if (n > 0) out[f] = n; left -= n; }
   if (left > 0) out.workout = left;
-  return Object.fromEntries(Object.keys(FORMAT_NAMES).filter(f=>out[f]>0).map(f=>[f,out[f]]));
+  const m = Object.fromEntries(Object.keys(FORMAT_NAMES).filter(f=>out[f]>0).map(f=>[f,out[f]]));
+  // A batch directed by words or a reference is one kind of photograph: while the split is still the gym's own, it takes the larger kind (workout on a tie).
+  if (d.mix_follow === true && Object.keys(m).length > 1 && (String(d.direction_words||'').trim() || d.direction_reference)){ const top = Object.keys(m).sort((a,b)=>m[b]-m[a])[0]; return { [top]: generated }; }
+  return m;
 }
 function briefFromDraft(){
   const d = B.draft;
@@ -1663,9 +1670,9 @@ function briefFromDraft(){
     max_calls: d.max_calls===''? Math.max(generated, Math.min(LIM.calls, generated*attempts)) : Number(d.max_calls), attempts, scenes:null, ...(d.seed?{seed:d.seed}:{}), ...(direction?{direction}:{}),
     ...(generated>0 && d.age_min!=='' && d.age_max!=='' ? { age_range: [Number(d.age_min), Number(d.age_max)] } : {}),
     ...(d.look && d.look!=='reference' ? { look: d.look } : {}), ...(d.words_weight && generated>0 ? { words_weight: d.words_weight } : {}), ...(()=>{ const c = Object.fromEntries(Object.entries(d.cards||{}).map(([k,n])=>[k, Math.max(0, Math.round(Number(n)||0))]).filter(([,n])=>n>0)); return Object.keys(c).length ? { cards: c } : {}; })(), ...(d.coach && (Number(d.videos) > 0 || Number(d.videos_paper) > 0) ? { coach: d.coach } : {}), ...(Number(d.videos) > 0 || Number(d.videos_paper) > 0 ? { videos: (()=>{ const t = Math.max(0, Math.round(Number(d.videos)||0)), a = Math.max(0, Math.min(t, Math.round(Number(d.videos_active)||0))), p = Math.max(0, Math.round(Number(d.videos_paper)||0)); return { ...(t - a > 0 || (!a && !p) ? { presenter: t - a } : {}), ...(a ? { active: a } : {}), ...(p ? { paper: p } : {}) }; })() } : {}),
-    // The photos per kind. An all-workout batch says nothing when that is the gym's own default — and says "workout" when the gym's default is a mix
+    // The photos per kind, always said (before 2026-12-02 an all-workout batch said nothing when that was the gym's own default)
     // (2026-11-11: a brief naming no kind takes the gym's mix, so the portraits set to 0 on this form came back and a gym without portrait scenes could not run a batch).
-    ...(()=>{ const m = draftMix(d, generated), live = Object.keys(m), gymMixed = Object.entries(B.setup.mix || profileMix(B.setup.creative_defaults || {})).some(([f,n])=>f!=='workout' && n>0); return !generated ? {} : live.length===1 && live[0]==='workout' ? (gymMixed ? { format:'workout' } : {}) : live.length===1 ? { format: live[0] } : { mix: m }; })(),
+    ...(()=>{ const m = draftMix(d, generated), live = Object.keys(m); return !generated ? {} : live.length===1 ? { format: live[0] } : { mix: m }; })(), // always said: a brief naming no kind takes the gym's default, which is half and half since 2026-12-02
     ...(generated>0 && !direction && (d.lean||[]).length ? { lean: d.lean.map(({ tag, value, format, why, test, photos })=>({ tag, value, ...(format?{format}:{}), ...(test?{ test:true, photos }:{}), ...(why?{why}:{}) })) } : {}),
     ...(d.spread && generated>0 && !direction ? { spread: true } : {}) };
 }
@@ -1702,9 +1709,9 @@ function paintBatch(v){
       <input id="bAud" value="${esc(d.audience)}" placeholder="or type a callout, e.g. MUMS OF BISHAN" oninput="bSet('audience',this.value)">
       <fieldset style="margin-top:16px" ${re?'disabled':''}><legend>Photos${re?' (fixed for this batch)':''}</legend>
         <div class="row" style="gap:28px">
-          <div><label for="bGen" style="margin-top:0">New photos</label><div class="stepper"><button type="button" onclick="bStep('generated',-1)">−</button><input id="bGen" type="number" min="0" max="${LIM.photos}" value="${esc(d.generated)}" oninput="bSet('generated',this.value)"><button type="button" onclick="bStep('generated',1)">+</button></div><div class="hint" style="margin-top:4px">Up to ${LIM.photos} a batch. <span id="bGenWhy" style="color:var(--warn)"></span></div></div>
-          <div><label for="bAgeMin" style="margin-top:0">Ages in the photos</label><div class="row" style="gap:6px;align-items:center"><input id="bAgeMin" type="number" min="18" max="75" style="width:64px" value="${esc(d.age_min)}" oninput="bSet('age_min',this.value)"><span>to</span><input id="bAgeMax" type="number" min="18" max="75" style="width:64px" value="${esc(d.age_max)}" oninput="bSet('age_max',this.value)"></div><div class="hint" style="margin-top:2px">Most near ${esc(Math.round(((Number(d.age_min)||25)+(Number(d.age_max)||60))/2))}, fewer toward the ends</div></div>
-          ${Object.keys(FORMAT_NAMES).filter(f=>f!=='workout').map(f=>`<div><label for="bMix-${f}" style="margin-top:0">Of which ${esc(FORMAT_PLURAL[f])}</label><div class="stepper"><button type="button" onclick="bMixStep('${f}',-1)">−</button><input id="bMix-${f}" type="number" min="0" max="12" value="${esc(d.mix?.[f]||0)}" oninput="bMixSet('${f}',this.value)"><button type="button" onclick="bMixStep('${f}',1)">+</button></div><div class="hint" id="bMixRest" style="margin-top:2px"></div></div>`).join('')}
+          <div><label for="bGen" style="margin-top:0">New photos</label><div class="stepper"><button type="button" onclick="bStep('generated',-1)">−</button><input id="bGen" type="number" min="0" max="${LIM.photos}" value="${esc(d.generated)}" oninput="bSet('generated',this.value)"><button type="button" onclick="bStep('generated',1)">+</button></div><input class="slide" id="bGenR" type="range" min="0" max="${LIM.photos}" step="1" value="${esc(Number(d.generated)||0)}" oninput="bGenSlide(this.value)" aria-label="New photos"><div class="hint" style="margin-top:2px">Drag, type, or hold − / +. Up to ${LIM.photos} a batch. <span id="bGenWhy" style="color:var(--warn)"></span></div></div>
+          <div><label for="bAgeMin" style="margin-top:0">Ages in the photos</label><div class="row" style="gap:6px;align-items:center"><input id="bAgeMin" type="number" min="18" max="75" style="width:64px" value="${esc(d.age_min)}" oninput="bSet('age_min',this.value)"><span>to</span><input id="bAgeMax" type="number" min="18" max="75" style="width:64px" value="${esc(d.age_max)}" oninput="bSet('age_max',this.value)"></div><div class="hint" id="bAgeHint" style="margin-top:2px">${esc(bAgeHint(d))}</div></div>
+          ${Object.keys(FORMAT_NAMES).filter(f=>f!=='workout').map(f=>`<div><label for="bMix-${f}" style="margin-top:0">Of which ${esc(FORMAT_PLURAL[f])}</label><div class="stepper"><button type="button" onclick="bMixStep('${f}',-1)">−</button><input id="bMix-${f}" type="number" min="0" max="${esc(Number(d.generated)||0)}" value="${esc(d.mix?.[f]||0)}" oninput="bMixSet('${f}',this.value)"><button type="button" onclick="bMixStep('${f}',1)">+</button></div><input class="slide" id="bMixR-${f}" type="range" min="0" max="${esc(Number(d.generated)||0)}" step="1" value="${esc(d.mix?.[f]||0)}" oninput="bMixSet('${f}',this.value)" aria-label="Of which ${esc(FORMAT_PLURAL[f])}"><div class="hint" id="bMixRest" style="margin-top:2px;font-weight:600;color:var(--text)"></div><div class="quick" id="bMixQuick-${f}"><button type="button" class="chip" data-q="none" onclick="bMixQuick('${f}','none')">All workout</button><button type="button" class="chip" data-q="half" onclick="bMixQuick('${f}','half')">Half and half</button><button type="button" class="chip" data-q="all" onclick="bMixQuick('${f}','all')">All ${esc(FORMAT_PLURAL[f])}</button></div><div class="hint" id="bMixNote" style="margin-top:4px;max-width:260px"></div></div>`).join('')}
           <div><label style="margin-top:0">Cards <span class="hint" style="font-weight:400">· no photo, no image call</span></label><div class="row" style="gap:10px">${Object.entries(CARD_NAMES).map(([k,l])=>`<label style="margin:0;font-weight:500;color:var(--text);display:flex;align-items:center;gap:5px"><input id="bCard-${k}" type="number" min="0" max="${B.setup.max_cards||6}" style="width:56px" value="${esc(d.cards?.[k]||0)}" oninput="bCardSet('${k}',this.value)"> ${esc(l)} <span class="hint" style="font-weight:400">(${B.setup.cards_ready?.[k]??0} ready)</span></label>`).join('')}<a href="#" onclick="go('cards');return false" style="align-self:center">manage</a></div></div>
           <div><label for="bVideos" style="margin-top:0">Presenter videos <span class="hint" style="font-weight:400">· someone talking to camera, 9:16</span></label><div class="row" style="gap:10px"><input id="bVideos" type="number" min="0" max="${B.setup.videos?.max||9}" style="width:56px" value="${esc(d.videos||0)}" oninput="bVideoSet(this.value)"><span class="hint" id="bVideosHint" style="align-self:center">${bVideosHint()}</span><a href="#" onclick="go('scenes');return false" style="align-self:center">scripts</a></div>
             <div class="row" style="gap:10px;margin-top:6px"><input id="bVideosActive" type="number" min="0" max="${B.setup.videos?.max||9}" style="width:56px" value="${esc(d.videos_active||0)}" oninput="bVideoActiveSet(this.value)" aria-label="Of which with exercises"><span class="hint" style="align-self:center">of which <b>with exercises</b> · the presenter does a simple move, stops, then says the line. The agent picks the moves from the kit in your room photos</span></div>
@@ -1761,7 +1768,7 @@ function paintBatch(v){
   <div id="bList"></div>
   <div id="runbox"></div>
   <div id="bModal"></div>`;
-  paintLocs(); paintAud(); paintWordChips(); paintRefs(); paintList(); renderRunBox(); paintDerived(); paintLean();
+  paintLocs(); paintAud(); paintWordChips(); paintRefs(); paintList(); renderRunBox(); paintDerived(); paintLean(); if (!re) paintMix();
 }
 
 function paintLocs(){
@@ -1821,14 +1828,51 @@ function bVideosHint(){ const V = B.setup.videos || {}, offer = (B.draft?.offer|
 function bVideoScripts(draft){ VS.pending = { offer: (B.draft?.offer||'').replace(/\s+/g,' ').trim(), draft }; go('scenes'); }
 function bCardSet(k, v){ (B.draft.cards ||= {})[k] = Math.max(0, Math.min(B.setup.max_cards||6, Math.round(Number(v)||0))); B.touched = true; scheduleCheck(); }
 /** Create → how many of the new photos are of a kind; the rest are workout photos. */
-function bMixSet(f, v){ const g = Number(B.draft.generated)||0; (B.draft.mix ||= {})[f] = Math.max(0, Math.min(g, Math.round(Number(v)||0))); B.touched = true; paintMix(); scheduleCheck(); }
+function bMixSet(f, v){ const g = Number(B.draft.generated)||0; (B.draft.mix ||= {})[f] = Math.max(0, Math.min(g, Math.round(Number(v)||0))); B.draft.mix_follow = false; B.touched = true; paintMix(); scheduleCheck(); }
 function bMixStep(f, dir){ bMixSet(f, (Number(B.draft.mix?.[f])||0) + dir); }
+/** Create → one click for the split: all workout, half and half, or all of the other kind. */
+function bMixQuick(f, q){ const g = Number(B.draft.generated)||0; bMixSet(f, q==='all' ? g : q==='half' ? Math.floor(g/2) : 0); }
+/** Create → New photos by its slider: the number box follows. */
+function bGenSlide(v){ const el = $('#bGen'); if (el) el.value = v; bSet('generated', v); }
+const bAgeHint = d => { const a = Number(d.age_min), b = Number(d.age_max); return a && b && a <= b ? `Most near ${Math.round((a+b)/2)}, fewer toward the ends` : 'From the youngest to the oldest, 18 to 75'; };
+/** The split while it is still the gym's own: the other kinds take the gym's shares of however many photos the batch now has. */
+function mixFollow(){ const d = B.draft; if (!d || d.mix_follow !== true || !B.setup) return; const m = allocMix(B.setup.mix || profileMix(B.setup.creative_defaults || {}), Number(d.generated)||0); delete m.workout; d.mix = m; }
 function paintMix(){
+  mixFollow();
   const g = Number(B.draft.generated)||0, m = draftMix(B.draft, g);
-  for (const f of Object.keys(FORMAT_NAMES).filter(f=>f!=='workout')){ const el = $('#bMix-'+f); if (el){ el.max = g; if (Number(el.value) !== (m[f]||0)) el.value = m[f]||0; } if (B.draft.mix && (B.draft.mix[f]||0) > g) B.draft.mix[f] = m[f]||0; }
-  const rest = $('#bMixRest'); if (rest) rest.textContent = g ? `${m.workout||0} workout` : '';
+  const gr = $('#bGenR'); if (gr && Number(gr.value) !== g) gr.value = g;
+  for (const f of Object.keys(FORMAT_NAMES).filter(f=>f!=='workout')){
+    const el = $('#bMix-'+f), sl = $('#bMixR-'+f), n = m[f]||0;
+    if (el){ el.max = g; if (Number(el.value) !== n && document.activeElement !== el) el.value = n; }
+    if (sl){ sl.max = g; sl.value = n; sl.disabled = !g; }
+    if (B.draft.mix && (B.draft.mix[f]||0) > g) B.draft.mix[f] = n;
+    const on = !g ? null : n === 0 ? 'none' : n === g ? 'all' : n === Math.floor(g/2) ? 'half' : null;
+    document.querySelectorAll(`#bMixQuick-${CSS.escape(f)} .chip`).forEach(c => c.classList.toggle('on', c.dataset.q === on));
+  }
+  const others = Object.keys(FORMAT_NAMES).filter(f=>f!=='workout');
+  const rest = $('#bMixRest'); if (rest) rest.textContent = g ? `${m.workout||0} workout + ${others.map(f=>`${m[f]||0} ${FORMAT_PLURAL[f]}`).join(' + ')}` : '';
+  const note = $('#bMixNote'); if (note){
+    const directed = String(B.draft.direction_words||'').trim() || B.draft.direction_reference, st = B.setup?.scenes?.formats || {}, none = others.filter(f=>!st[f]?.total);
+    note.textContent = !g ? '' : directed && B.draft.mix_follow === true && Object.keys(m).length === 1 ? 'A batch directed by words or a reference is one kind of photograph.'
+      : none.length && !others.some(f=>m[f]) ? `No approved ${none.map(f=>FORMAT_NAMES[f].toLowerCase()).join(' or ')} scene yet, so this gym's batches open as all workout: draft some on Draft Scenes.`
+      : B.draft.mix_follow === true ? 'This gym\'s usual split. It follows New photos until you change it.' : ''; }
   const sc = $('#bScenes'); if (sc && typeof paintDerived === 'function' && B.setup) { try { paintDerived(); } catch {} }
 }
+// Hold − or + and it keeps counting (2026-12-02: thirty clicks to get from 0 to 30). One press is still one step: the
+// repeat starts after a pause, speeds up, and ends when the pointer lifts or leaves the button.
+(function(){
+  let t = null, n = 0;
+  const stop = () => { if (t) clearTimeout(t); t = null; n = 0; };
+  document.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest && e.target.closest('.stepper button'); if (!b || b.disabled || e.button > 0) return;
+    stop();
+    const tick = () => { if (!b.isConnected || b.disabled) return stop(); b.click(); n++; t = setTimeout(tick, n > 12 ? 35 : 80); };
+    t = setTimeout(tick, 380);
+    const end = () => { stop(); b.removeEventListener('pointerleave', end); };
+    b.addEventListener('pointerleave', end);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, stop);
+})();
 function bStep(k, dir){ const min = k==='generated'?0:1, max = k==='generated'?LIM.photos:6; const v = Math.min(max, Math.max(min, (Number(B.draft[k])||0)+dir)); if (k==='generated') bGenWhy((Number(B.draft[k])||0)+dir > max ? `A batch makes ${max} new photos at most: for more, make a second batch with the same words.` : ''); B.draft[k]=v; const el=$(k==='generated'?'#bGen':'#bLooks'); if (el) el.value=v; B.touched=true; scheduleCheck(); if (k==='generated'){ schedulePreview(); paintMix(); } }
 function paintList(){
   const bs = B.setup.batches, box = $('#bList'); if (!box) return;
@@ -1921,7 +1965,7 @@ function bCallsWhy(){
 function bSet(k, v){
   if (k==='generated'){ const n = Number(v); if (Number.isFinite(n) && n > LIM.photos){ v = LIM.photos; const el = $('#bGen'); if (el) el.value = v; bGenWhy(`A batch makes ${LIM.photos} new photos at most (you typed ${n}): for more, make a second batch with the same words.`); } else bGenWhy(''); }
   if (k==='max_calls' && v !== '' && Number(v) > LIM.calls){ v = LIM.calls; const el = $('#bCalls'); if (el) el.value = v; }
-  B.draft[k]=v; B.touched=true; if (k==='generated' || k==='max_calls' || k==='attempts'){ const w = $('#bCallsWhy'); if (w) w.textContent = bCallsWhy(); } if (k==='offer'){ const h = $('#bVideosHint'); if (h) h.innerHTML = bVideosHint(); const q = $('#bVideosPaperHint'); if (q) q.innerHTML = bPaperHint(); } if (k==='direction_words') paintLean(); if (k==='generated') setTimeout(paintMix, 0); if (k==='audience') paintAud(); scheduleCheck(); if (WORDS.has(k) || k==='generated' || k==='look') schedulePreview(); }
+  B.draft[k]=v; B.touched=true; if (k==='generated' || k==='max_calls' || k==='attempts'){ const w = $('#bCallsWhy'); if (w) w.textContent = bCallsWhy(); } if (k==='offer'){ const h = $('#bVideosHint'); if (h) h.innerHTML = bVideosHint(); const q = $('#bVideosPaperHint'); if (q) q.innerHTML = bPaperHint(); } if (k==='direction_words'){ paintLean(); setTimeout(paintMix, 0); } if (k==='age_min' || k==='age_max'){ const h = $('#bAgeHint'); if (h) h.textContent = bAgeHint(B.draft); } if (k==='generated') setTimeout(paintMix, 0); if (k==='audience') paintAud(); scheduleCheck(); if (WORDS.has(k) || k==='generated' || k==='look') schedulePreview(); }
 function bLoc(i, v){ B.draft.locations[i]=v; B.touched=true; scheduleCheck(); schedulePreview(); }
 function bLocAdd(){ B.draft.locations.push(''); paintLocs(); $('#bLoc'+(B.draft.locations.length-1))?.focus(); scheduleCheck(); }
 function bLocDel(i){ B.draft.locations.splice(i,1); paintLocs(); scheduleCheck(); schedulePreview(0); }
@@ -1938,7 +1982,7 @@ function paintRefs(){
     <div class="row" style="margin-top:6px"><input type="file" id="bRefFile" accept="image/png,image/jpeg,image/webp" style="width:auto" onchange="bUpload(this)">
       ${sel?`<button class="sm" onclick="bRef('')">No reference</button>`:''}<span id="bRefMsg" class="hint"></span></div>`;
 }
-function bRef(name){ B.draft.direction_reference = name; B.touched = true; paintRefs(); scheduleCheck(); }
+function bRef(name){ B.draft.direction_reference = name; B.touched = true; paintRefs(); paintMix(); scheduleCheck(); }
 /** Upload a reference image as raw bytes: the server keeps image files only, in the client's references folder. */
 async function bUpload(input){
   const f = input.files?.[0]; if (!f) return;
@@ -1951,7 +1995,7 @@ async function bUpload(input){
     const j = await r.json().catch(()=>({error:'bad response'}));
     if (!r.ok) throw new Error(j.error || r.statusText);
     B.scenes = await api(`/api/client/${STATE.sel}/scenes`);
-    B.draft.direction_reference = j.name; B.touched = true; paintRefs(); scheduleCheck();
+    B.draft.direction_reference = j.name; B.touched = true; paintRefs(); paintMix(); scheduleCheck();
     if (STATE.tab==='references') render();
   } catch(e){ const m2 = $('#bRefMsg'); if (m2) m2.innerHTML = `<span style="color:var(--err)">${esc(e.message)}</span>`; }
 }
@@ -4427,8 +4471,10 @@ function allocMix(shares, count){
   for (const {f} of [...exact].sort((a,b) => (b.x-Math.floor(b.x))-(a.x-Math.floor(a.x)) || shares[b.f]-shares[a.f] || order.indexOf(a.f)-order.indexOf(b.f))){ if (left-- <= 0) break; out[f]++; }
   return out;
 }
-/** The gym's mix as the profile holds it: its mix, else all of its one kind, else all workout. */
-const profileMix = cd => cd?.mix && Object.keys(cd.mix).length ? cd.mix : cd?.format && FORMAT_NAMES[cd.format] ? { [cd.format]: 100 } : { workout: 100 };
+/** The gym's mix as the profile holds it: its mix, else all of its one kind, else the standing default — half workout, half studio portraits
+ *  (2026-12-02; the server's own answer, batch-setup's `mix`, leaves out a kind the gym has no approved scene for). */
+const STANDING_MIX = { workout: 50, 'studio-portrait': 50 }, PHOTO_AGES = [25, 45];
+const profileMix = cd => cd?.mix && Object.keys(cd.mix).length ? cd.mix : cd?.format && FORMAT_NAMES[cd.format] ? { [cd.format]: 100 } : { ...STANDING_MIX };
 const TAGS = s => [s.format&&s.format!=='workout'?FORMAT_NAMES[s.format]||s.format:null, s.backdrop, s.stance, s.expression, s.eye_contact===true?'looks at the camera':null, s.setting, s.people!=null?`${s.people} ${s.people===1?'person':'people'}`:null, s.exercise, s.age, s.equipment, s.muscles, s.mood?`${s.mood} mood`:null, s.room?(s.room==='studio-room'?'the studio room':s.room==='gym-floor'?'the gym floor':s.room):null, s.pose].filter(Boolean).join(' · ');
 // ── Cards (Phase 5): Google reviews word for word, and the statements and timelines the owner has kept ──
 const CD = { gym:null, data:null, msg:'', pick:{} };
@@ -4616,7 +4662,7 @@ async function bReject(id){
 function bRefreshConfirm(){
   const sc = B.scenes, refs = sc.references || [];
   const aud = (B.check?.summary?.scenes_for) || 'any';
-  const fmt = (()=>{ const m = profileMix(B.setup?.creative_defaults || {}), st = B.scenes?.status?.formats || {}; const missing = Object.keys(m).find(f=>m[f]>0 && !st[f]?.total); return missing || Object.keys(m).sort((a,b)=>m[b]-m[a])[0] || 'workout'; })(); // the kind the gym's mix needs scenes for first
+  const fmt = (()=>{ const m = B.setup?.mix || profileMix(B.setup?.creative_defaults || {}), st = B.scenes?.status?.formats || {}; const missing = Object.keys(m).find(f=>m[f]>0 && !st[f]?.total); return missing || Object.keys(m).sort((a,b)=>m[b]-m[a])[0] || 'workout'; })(); // the kind the gym's mix needs scenes for first
   setTimeout(bRfFormatChanged, 0);
   $('#bModal').innerHTML = `<div class="modal" onclick="if(event.target===this)bClose()"><div class="card">
     <h2>Refresh scenes</h2>

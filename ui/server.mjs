@@ -33,7 +33,7 @@ import { spawn, execFileSync } from "child_process";
 import { randomBytes, timingSafeEqual, createHash } from "crypto";
 import {
   scaffold, validateProfile, profileCompleteness, PROFILE_SCHEMA, CREATIVE_DEFAULTS, PALETTE_MODES,
-  catalogueFor, brandPalettes, META_ID, CTA_ENUM, OFFER_TYPES, PRICE_QUALIFIERS, pinUsable, withPoint, countryRules, postalOk, profileCountry, COUNTRIES, pinFor, titleCase, adWordSuggestions, FEED_RATIOS, mixOf, presentsOf, PRESENTS, wordingSuggestions, addSayInstead, sayInstead, addPinTo } from "../skills/references/client-config.mjs";
+  catalogueFor, brandPalettes, META_ID, CTA_ENUM, OFFER_TYPES, PRICE_QUALIFIERS, pinUsable, withPoint, countryRules, postalOk, profileCountry, COUNTRIES, pinFor, titleCase, adWordSuggestions, FEED_RATIOS, mixOf, PHOTO_AGES, presentsOf, PRESENTS, wordingSuggestions, addSayInstead, sayInstead, addPinTo } from "../skills/references/client-config.mjs";
 import { imageSize, ownerKept, OWNER_KEPT } from "../skills/references/check-visual.mjs";
 import { metaConfig, graphClient, checkLink, META_API_VERSION, META_PERMISSIONS, META_ENV_KEYS, scrubTokens } from "../skills/references/meta-api.mjs";
 import { readWordings, addWording, editWording, deleteWording, recordUse, wordingProblems } from "../skills/references/ad-wordings.mjs";
@@ -70,7 +70,7 @@ import { cutShoot, listCuts, hasWhisper } from "../skills/references/footage-cut
 import { effectsView, setEffect } from "../skills/references/footage-effects.mjs";
 import { addFootageBatch, holdVideo, heldVideos, dropHeld, addHeld, HELD_DIR, HELD_LIMITS, FOOTAGE_LIMITS, FOOTAGE_KINDS } from "../skills/references/footage-video.mjs";
 import { listShoots, readShoot as readFootageShoot, addShoot, editShoot, dropFile, syncFiles as syncFootage, buildSheet, decideSheet, matchFootage, scriptLines, MEDIA as FOOTAGE_MEDIA, USD_PER_FILE as FOOTAGE_USD_PER_FILE, SHOOT_LIMITS } from "../skills/references/footage-editor.mjs";
-import { validateBrief, sceneAudience, spreadFor, SPREAD_WISH, MAX_LOCATIONS, MAX_CALLS_CAP, MAX_PHOTOS, madeShape, batchMix, videoPlan, growOptions, growBatch } from "../skills/references/plan-offer-batch.mjs";
+import { validateBrief, sceneAudience, spreadFor, SPREAD_WISH, MAX_LOCATIONS, MAX_CALLS_CAP, MAX_PHOTOS, madeShape, batchMix, madeMix, readyKinds, videoPlan, growOptions, growBatch } from "../skills/references/plan-offer-batch.mjs";
 import { ROOMS, libraryStatus, readLibrary, loadScenes, approveScenes, rejectScene, copyScenesFrom, isDraft, isRetired, AUDIENCES, SCENE_TAGS, SCENE_FORMATS, formatOf, mixProblems, allocateMix, mixName } from "../skills/references/scene-library.mjs";
 import { IMAGE_EXT as REFERENCE_EXT, MAX_WORDS, REFERENCES_DIR } from "../skills/references/refresh-scenes.mjs";
 import { launchBrowser, renderComposite, validateInputs, isWholeCountry } from "../skills/references/render-composites.mjs";
@@ -821,8 +821,13 @@ function resolveSpread(gym, brief) {
 /** A brief's photos per format (the planner's own rule, batchMix): its mix, else all of its one format, else the gym's default mix turned into photos. */
 function mixFor(gym, brief) {
   if (!brief || typeof brief !== "object") return {};
-  return batchMix(brief, readJsonFile(join(brandDir(gym), "gym-profile.json")) || {});
+  // A gym that has set no mix: half workout, half studio portraits, over the kinds it has approved scenes for (2026-12-02);
+  // a batch whose photos are planned already keeps the kinds it was planned with.
+  const id = typeof brief.batch_id === "string" && /^[\w.-]+$/.test(brief.batch_id) && !brief.batch_id.includes("..") ? brief.batch_id : null;
+  return batchMix(brief, readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}, { has: readyKinds(brandDir(gym), brief), made: id ? madeMix(join(brandDir(gym), "outputs", id)) : null });
 }
+/** The gym's default mix as shares: its own, else the standing half and half over the kinds it has approved scenes for. */
+const gymMix = (gym) => mixOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}, { has: readyKinds(brandDir(gym), null) });
 function checkBrief(gym, raw) {
   const { brief, spread } = resolveSpread(gym, raw);
   // The room reference: the brief's own, else the gym's (Ad defaults → Room reference: a cleaned premises photo, or a
@@ -837,7 +842,7 @@ function checkBrief(gym, raw) {
   // The gym's default mix (Ad defaults) rides on a brief that names neither a format nor a mix, as photos, when it is not
   // all workout — so the brief on disk says what ran: one kind as `format`, several as `mix`.
   if (brief && typeof brief === "object" && brief.format == null && brief.mix == null && Number.isInteger(brief.generated) && brief.generated > 0) {
-    const m = allocateMix(mixOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), brief.generated), one = mixName(m);
+    const m = mixFor(gym, brief), one = mixName(m);
     if (one === "mixed") brief.mix = m; else if (one && one !== "workout") brief.format = one;
   }
   if (brief && typeof brief === "object" && brief.lean != null && brief.direction && (brief.direction.words || brief.direction.reference)) delete brief.lean; // a directed batch's words or reference decide the pictures
@@ -1757,7 +1762,7 @@ const server = createServer(async (req, res) => {
       // The mix (Phase 4): the gym's shares between the kinds of photograph, what each kind has done, and one suggested step — the owner's to take.
       // The videos this app made, by who presents and by kind (2026-11-18): from the rows on file, no call.
       let videos = null; try { videos = videoResults(gymRowsRead(brandDir(gym)), { currency }); } catch (e) { videos = { error: e.message }; }
-      let mix = null; try { mix = mixSuggestion(brandDir(gym), { formats: Object.keys(SCENE_FORMATS), current: mixOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), currency }); } catch (e) { mix = { error: e.message }; }
+      let mix = null; try { mix = mixSuggestion(brandDir(gym), { formats: Object.keys(SCENE_FORMATS), current: gymMix(gym), currency }); } catch (e) { mix = { error: e.message }; }
       return json(res, 200, { rows, adsets: adsetRows([...rows, ...hrows]), campaigns: campaignRows([...rows, ...hrows]), texts: gymTextRows(brandDir(gym)), batches, history: h ? { pulled: h.pulled, campaigns: h.campaigns.length, adsets: h.adsets.length, ads: h.ads.length, rows: hrows, campaign_list: h.campaigns, exports: h.exports || [] } : null, copy_refs: readCopyRefs(brandDir(gym)).refs.length, wins, mix, videos });
     }
     // /api/client/{gym}/ad/{id}/pause — Pause on Meta (2026-11-11): the owner's press, with a confirmation, like Create on Facebook.
@@ -2901,9 +2906,9 @@ const server = createServer(async (req, res) => {
     if (bm) {
       const [, gym, what, id] = bm;
       if (!okSlug(gym) || !existsSync(brandDir(gym))) return json(res, 400, { error: "bad gym" });
-      if (what === "batch-setup" && req.method === "GET") { const dm = (readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}).targeting_defaults?.demographics || {}; return json(res, 200, { photos: cleanPhotos(gym).filter((x) => !x.people), scenes: sceneStatus(gym), batches: listBatches(gym), maxLocations: MAX_LOCATIONS, limits: { photos: MAX_PHOTOS, calls: MAX_CALLS_CAP }, used_locations: usedLocations(gym), wordings: readWordings(brandDir(gym)), creative_defaults: profileView(gym).creative_defaults, cards_ready: cardsAvailable(brandDir(gym), { profile: readJsonFile(join(brandDir(gym), "gym-profile.json")) || {} }), max_cards: MAX_CARDS, videos: { presenter: presenterOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), presents: presentsOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), coaches: readCoaches(brandDir(gym)).coaches.map((c) => ({ id: c.id, name: c.name, why: coachWhy(c), paper_why: paperWhy(c) })), kept: readyScripts(brandDir(gym), null, { profile: readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}, closing: closingLine(VIDEO_LIBRARY_DIR) }).map((x) => ({ id: x.id, offer: x.offer })), needs_edit: keptScripts(brandDir(gym)).filter((x) => scriptIssues(x, { profile: readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}, closing: closingLine(VIDEO_LIBRARY_DIR), gymDir: brandDir(gym) }).length).map((x) => ({ id: x.id, offer: x.offer })), drafts: readScripts(brandDir(gym)).scripts.filter((x) => x.status === "draft").map((x) => ({ id: x.id, offer: x.offer })),
+      if (what === "batch-setup" && req.method === "GET") { return json(res, 200, { photos: cleanPhotos(gym).filter((x) => !x.people), scenes: sceneStatus(gym), batches: listBatches(gym), maxLocations: MAX_LOCATIONS, limits: { photos: MAX_PHOTOS, calls: MAX_CALLS_CAP }, used_locations: usedLocations(gym), wordings: readWordings(brandDir(gym)), creative_defaults: profileView(gym).creative_defaults, cards_ready: cardsAvailable(brandDir(gym), { profile: readJsonFile(join(brandDir(gym), "gym-profile.json")) || {} }), max_cards: MAX_CARDS, videos: { presenter: presenterOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), presents: presentsOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), coaches: readCoaches(brandDir(gym)).coaches.map((c) => ({ id: c.id, name: c.name, why: coachWhy(c), paper_why: paperWhy(c) })), kept: readyScripts(brandDir(gym), null, { profile: readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}, closing: closingLine(VIDEO_LIBRARY_DIR) }).map((x) => ({ id: x.id, offer: x.offer })), needs_edit: keptScripts(brandDir(gym)).filter((x) => scriptIssues(x, { profile: readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}, closing: closingLine(VIDEO_LIBRARY_DIR), gymDir: brandDir(gym) }).length).map((x) => ({ id: x.id, offer: x.offer })), drafts: readScripts(brandDir(gym)).scripts.filter((x) => x.status === "draft").map((x) => ({ id: x.id, offer: x.offer })),
         // White-paper videos have scripts of their own kind (sheets): the ones ready, the kept ones that need an edit, the drafts.
-        paper: (() => { const dir = brandDir(gym), prof = readJsonFile(join(dir, "gym-profile.json")) || {}, opts = { profile: prof, closing: closingLine(VIDEO_LIBRARY_DIR), gymDir: dir }, row = (x) => ({ id: x.id, offer: x.offer }); return { kept: readySheetScripts(dir, null, opts).map(row), needs_edit: keptSheetScripts(dir).filter((x) => sheetIssues(x, opts).length).map(row), drafts: readSheetScripts(dir).filter((x) => x.status === "draft").map(row) }; })(), samples: readSamples(VIDEO_LIBRARY_DIR).samples.filter((x) => !x.retired).length, max: MAX_VIDEOS, ffmpeg: hasFfmpeg(), usd_per_second: USD_PER_SECOND }, mix: mixOf(readJsonFile(join(brandDir(gym), "gym-profile.json")) || {}), formats: Object.keys(SCENE_FORMATS), photo_ages: [Number.isInteger(dm.age_min) ? dm.age_min : 25, Number.isInteger(dm.age_max) ? dm.age_max : 60] }); }
+        paper: (() => { const dir = brandDir(gym), prof = readJsonFile(join(dir, "gym-profile.json")) || {}, opts = { profile: prof, closing: closingLine(VIDEO_LIBRARY_DIR), gymDir: dir }, row = (x) => ({ id: x.id, offer: x.offer }); return { kept: readySheetScripts(dir, null, opts).map(row), needs_edit: keptSheetScripts(dir).filter((x) => sheetIssues(x, opts).length).map(row), drafts: readSheetScripts(dir).filter((x) => x.status === "draft").map(row) }; })(), samples: readSamples(VIDEO_LIBRARY_DIR).samples.filter((x) => !x.retired).length, max: MAX_VIDEOS, ffmpeg: hasFfmpeg(), usd_per_second: USD_PER_SECOND }, mix: gymMix(gym), formats: Object.keys(SCENE_FORMATS), photo_ages: [...PHOTO_AGES] }); } // the ages in the photos open at 25–45 for every gym (the owner, 2026-12-02); the ad set's ages are a separate thing
       if (what === "batch/check" && req.method === "POST") { const { brief } = await readBody(req); return json(res, 200, checkBrief(gym, brief)); }
       if (what === "batch" && req.method === "POST") {
         const { brief: raw, replace = false } = await readBody(req);

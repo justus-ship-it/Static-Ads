@@ -24,7 +24,7 @@ import { join, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { parseArgs } from "util";
 import { loadCatalogue, validateInputs, LOOKS, isWholeCountry, WHOLE_COUNTRY_WHY } from "./render-composites.mjs";
-import { SCENE_FORMATS, DEFAULT_MIX, mixProblems } from "./scene-library.mjs";
+import { SCENE_FORMATS, DEFAULT_MIX, mixProblems, standingMix } from "./scene-library.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -285,14 +285,17 @@ const MAX_LOCATION_CALLOUTS = 4; // plan-offer-batch MAX_LOCATIONS: one version 
  */
 // The owner again the next day: "make the default amount of static creatives we create to be 30 … and the maximum to be 50". 150 calls is 50 photos at three tries.
 export const MAX_PHOTOS = 50, MAX_CALLS_CAP = 150;
-export const CREATIVE_DEFAULTS = { locations: [], audiences: [], real_photos: [], generated: 30, looks_per_photo: 2, attempts: 2, max_calls: null, spread: true, palettes: "reference", image_model: "pro", look: "reference", ratio: "4x5", format: "workout" };
+export const CREATIVE_DEFAULTS = { locations: [], audiences: [], real_photos: [], generated: 30, looks_per_photo: 2, attempts: 2, max_calls: null, spread: true, palettes: "reference", image_model: "pro", look: "reference", ratio: "4x5" }; // no `format`: a gym that has chosen no kind takes the standing mix (half workout, half studio portraits)
+/** The ages in a batch's photos when the owner sets none on the form: 25 to 45, for every gym (the owner's rule, 2026-12-02; before, the gym's ad-set ages, 25–60 for most). */
+export const PHOTO_AGES = Object.freeze([25, 45]);
 /** The feed ad's shape: square, or 4:5 (taller in the feed; what F45 Jurong West's running ads use). Stories are always 9:16. */
 // The feed ad's shape. One only since 2026-11-10 (the owner's rule): every feed ad is 4:5 and its Stories version 9:16;
 // the square is no longer made. A batch made at 1:1 before that keeps its shape (LEGACY_RATIOS, madeShape in plan-offer-batch).
 export const FEED_RATIOS = ["4x5"];
 /** A gym's default mix of formats, in shares that sum to 100: its own (`creative_defaults.mix`), else all of its one
- *  format (`creative_defaults.format`, Phase 3), else all workout. */
-export const mixOf = (profile) => { const cd = profile?.creative_defaults || {}; return cd.mix && !mixProblems(cd.mix).length ? cd.mix : SCENE_FORMATS[cd.format] ? { [cd.format]: 100 } : { ...DEFAULT_MIX }; };
+ *  format (`creative_defaults.format`, Phase 3), else the standing default — half workout, half studio portraits — over
+ *  the kinds the gym has approved scenes for (`has`, when the caller knows them). */
+export const mixOf = (profile, { has = null } = {}) => { const cd = profile?.creative_defaults || {}; return cd.mix && !mixProblems(cd.mix).length ? cd.mix : SCENE_FORMATS[cd.format] ? { [cd.format]: 100 } : standingMix(has); };
 export const LEGACY_RATIOS = ["1x1"];
 /**
  * The image model a gym's new photos are made with (batch photos and Stories). Pro by default since the
