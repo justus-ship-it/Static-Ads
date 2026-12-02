@@ -67,6 +67,7 @@ import { correctName as correctTestimonialName, testimonialsView, testimonialAds
 /** Why a batch added or merged as it is cannot be run. */
 const noRunWhy = (brief) => (brief?.imported === MERGED ? MERGED_NO_RUN : FOOTAGE_NO_RUN);
 import { cutShoot, listCuts, hasWhisper } from "../skills/references/footage-cut.mjs";
+import { effectsView, setEffect } from "../skills/references/footage-effects.mjs";
 import { addFootageBatch, holdVideo, heldVideos, dropHeld, addHeld, HELD_DIR, HELD_LIMITS, FOOTAGE_LIMITS, FOOTAGE_KINDS } from "../skills/references/footage-video.mjs";
 import { listShoots, readShoot as readFootageShoot, addShoot, editShoot, dropFile, syncFiles as syncFootage, buildSheet, decideSheet, matchFootage, scriptLines, MEDIA as FOOTAGE_MEDIA, USD_PER_FILE as FOOTAGE_USD_PER_FILE, SHOOT_LIMITS } from "../skills/references/footage-editor.mjs";
 import { validateBrief, sceneAudience, spreadFor, SPREAD_WISH, MAX_LOCATIONS, MAX_CALLS_CAP, MAX_PHOTOS, madeShape, batchMix, videoPlan, growOptions, growBatch } from "../skills/references/plan-offer-batch.mjs";
@@ -90,6 +91,7 @@ import { syncMusic, adoptMusic, switchTrack as switchMusic, setStart as setMusic
 const COACH_SCRIPT = join(REPO_ROOT, "skills", "references", "coach-look.mjs");
 const FOOTAGE_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-editor.mjs");
 const FOOTAGE_CUT_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-cut.mjs");
+const FOOTAGE_EFFECTS_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-effects.mjs");
 /** A sample video of a coach may be large (a minute of phone video is about 120 MB). */
 const MAX_SAMPLE_BYTES = 600 * 1024 * 1024;
 const READ_SCRIPT = join(REPO_ROOT, "skills", "references", "read-website.mjs");
@@ -193,6 +195,8 @@ const RUNNABLE = {
   "footage-read": { label: "Listen to the shoot's files", argv: ({ gym, shoot }) => [FOOTAGE_SCRIPT, "--brand-dir", brandDir(gym), "--shoot", shoot, "--read"] },
   // Stage 2: the video cut from the sheet, with captions. No model is called: ffmpeg, headless Chrome and whisper.cpp on this Mac.
   "footage-cut": { label: "Cut the video from the sheet", argv: ({ gym, shoot }) => [FOOTAGE_CUT_SCRIPT, "--brand-dir", brandDir(gym), "--shoot", shoot] },
+  // The cut with effects (footage-effects.mjs): the agent plans them when the shoot has no plan, its plan is stale or the owner asks again (one text call), then the video is cut (free).
+  "footage-effects": { label: "Cut the video with effects", argv: ({ gym, shoot, again }) => [FOOTAGE_EFFECTS_SCRIPT, "--brand-dir", brandDir(gym), "--shoot", shoot, "--auto", ...(again ? ["--again"] : [])] },
   "music-read": { label: "Listen to the new tracks", argv: () => [MUSIC_SCRIPT, "--read"] },
   "coach-read": { label: "Read the coach videos", argv: ({ gym }) => [COACH_SCRIPT, "--brand-dir", brandDir(gym), "--read"] },
   checksync: { label: "Check skill/command sync", argv: () => ["skills/references/check-sync.mjs"] },
@@ -1363,12 +1367,17 @@ const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "
  * and swipe reviews. Everything else — .env, source, profiles, briefs — is refused. Returns the
  * absolute path, or null.
  */
-/** A shoot as the page shows it: its words, its files as they are on disk now, and the cutting sheet built fresh from the readings and the owner's choices. */
+/**
+ * A shoot as the page shows it: its words, its files as they are on disk now, and the cutting sheet built fresh from the readings and the owner's choices.
+ * `effects`: the shoot's effects plan (footage-effects.mjs: who wrote it, whether the shoot changed since, each graphic and cutaway with its switch), null when it has none;
+ * `effects_plans`: whether pressing Cut with effects… would have the agent plan them first (one text call) — no plan yet, or the agent's plan is for other words or footage.
+ */
 function footageView(gym, id) {
   const dir = brandDir(gym), shoot = syncFootage(dir, readFootageShoot(dir, id)), sheet = buildSheet(shoot);
-  return { id: shoot.id, title: shoot.title, created: shoot.created, script: shoot.script, folder: shoot.folder, missing_folder: !!shoot.missing_folder, sheet, frames: `/files/brands/${gym}/footage/${shoot.id}/frames/`,
+  let effects = null, effectsError = null; try { effects = effectsView(dir, id, { shoot, sheet }); } catch (e) { effectsError = e.message; }
+  return { effects, effects_error: effectsError, effects_plans: !effects || (effects.by === "agent" && effects.stale), id: shoot.id, title: shoot.title, created: shoot.created, script: shoot.script, folder: shoot.folder, missing_folder: !!shoot.missing_folder, sheet, frames: `/files/brands/${gym}/footage/${shoot.id}/frames/`,
     cuts: listCuts(dir, shoot.id).map((c) => ({ ...c, url: `/files/brands/${gym}/footage/${shoot.id}/cuts/${c.name}.mp4`, poster: `/files/brands/${gym}/footage/${shoot.id}/cuts/${c.name}.jpg` })), tighten: shoot.choices?.tighten !== false, whisper: hasWhisper(),
-    cutting: [...runs.values()].find((r) => !r.done && r.kind === "footage-cut" && r.gym === gym && r.shoot === id)?.id || null,
+    cutting: [...runs.values()].find((r) => !r.done && (r.kind === "footage-cut" || r.kind === "footage-effects") && r.gym === gym && r.shoot === id)?.id || null,
     usd: Math.round(sheet.unread * FOOTAGE_USD_PER_FILE * 100) / 100, reading: [...runs.values()].find((r) => !r.done && r.kind === "footage-read" && r.gym === gym && r.shoot === id)?.id || null };
 }
 function allowedFile(rel) {
@@ -2308,6 +2317,22 @@ const server = createServer(async (req, res) => {
       try { const body = await readBody(req); const r = await matchFootage({ gymDir: brandDir(gym), id, force: body.again === true }); return json(res, 200, { ...footageView(gym, id), matched: { calls: r.calls } }); }
       catch (e) { return json(res, /^no such shoot/.test(e.message) ? 404 : 400, { error: scrubTokens(plainGemini(e)) }); }
     }
+    // POST /footage/{id}/effects { graphic: i | cutaway: i, off } | { closer: true | false } — the owner leaves one thing of the effects plan out, or puts it back
+    // (footage-effects.mjs: the plan keeps it, switched off; the next cut with effects follows). Planning and cutting are the run `footage-effects`.
+    const fte = p.match(/^\/api\/client\/([^/]+)\/footage\/([a-z0-9][a-z0-9-]{2,60})\/effects$/);
+    if (fte && req.method === "POST") {
+      const [, gym, id] = fte;
+      if (!okSlug(gym) || !existsSync(join(brandDir(gym), "gym-profile.json"))) return json(res, 400, { error: "bad gym" });
+      try {
+        const body = await readBody(req), view = footageView(gym, id);
+        if (view.cutting) return json(res, 409, { error: "this shoot's video is being cut now: wait for it to end, or stop it" });
+        const which = ["graphic", "cutaway"].filter((k) => Number.isInteger(body[k]));
+        if (typeof body.closer === "boolean" && !which.length) setEffect(brandDir(gym), id, { closer: body.closer });
+        else if (which.length === 1 && typeof body.off === "boolean") setEffect(brandDir(gym), id, { [which[0]]: body[which[0]], off: body.off });
+        else return json(res, 400, { error: "say which graphic or cutaway, and whether it is left out" });
+        return json(res, 200, footageView(gym, id));
+      } catch (e) { return json(res, /^no such shoot/.test(e.message) ? 404 : 400, { error: e.message }); }
+    }
     // POST /footage/{id}/ad { cut, offer, location, audience? } — a finished cut becomes a video ad of the gym, in a batch of its own
     // (footage-video.mjs: the file as it is, marked real footage, never run). The offer and the area are the owner's words.
     const fta = p.match(/^\/api\/client\/([^/]+)\/footage\/([a-z0-9][a-z0-9-]{2,60})\/ad$/);
@@ -3074,6 +3099,19 @@ const server = createServer(async (req, res) => {
         if (!hasFfmpeg()) return json(res, 409, { error: "cutting needs ffmpeg on this machine: run `brew install ffmpeg` once in Terminal" });
         if (!view.sheet.can_cut) return json(res, 400, { error: view.sheet.unread ? "listen to every file first: the sheet is not complete" : "the sheet is not ready to cut: every line needs a take (or to be left out), and a voice-only take needs footage under it" });
         const run = startRun(kind, { gym: body.gym, shoot: body.shoot });
+        return json(res, 200, { id: run.id, label: run.label });
+      }
+      if (kind === "footage-effects") {
+        // One button: what was confirmed (whether the agent plans first — one text call — or the plan on file is used) must be what is true now.
+        if (!okSlug(body.gym) || !existsSync(brandDir(body.gym))) return json(res, 400, { error: "bad gym" });
+        let view; try { view = footageView(body.gym, body.shoot); } catch (e) { return json(res, 404, { error: e.message }); }
+        if (view.cutting || view.reading) return json(res, 409, { error: "this shoot is being worked on now: wait for it to end, or stop it" });
+        if (!hasFfmpeg()) return json(res, 409, { error: "cutting needs ffmpeg on this machine: run `brew install ffmpeg` once in Terminal" });
+        if (!view.sheet.can_cut) return json(res, 400, { error: view.sheet.unread ? "listen to every file first: the sheet is not complete" : "the sheet is not ready to cut: every line needs a take (or to be left out), and a voice-only take needs footage under it" });
+        if (view.effects_error) return json(res, 400, { error: view.effects_error });
+        const again = body.again === true, plans = again || view.effects_plans;
+        if (body.confirm?.plans !== plans) return json(res, 409, { error: "the shoot changed since you looked: look again and confirm what it says now", plans });
+        const run = startRun(kind, { gym: body.gym, shoot: body.shoot, again });
         return json(res, 200, { id: run.id, label: run.label });
       }
       if (kind === "music-read") {

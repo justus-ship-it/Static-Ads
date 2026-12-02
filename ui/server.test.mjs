@@ -5456,3 +5456,74 @@ test("U82 music under white-paper videos (2026-12-01): one list for every gym �
     assert.match(await ev("(() => { const src = String(paintStage); return /id=\\\"rvMusic\\\"/.test(src) && /no music under it/.test(src) ? 'ok' : src.slice(0, 80); })()"), /ok/);
   } finally { rmSync(join(lib, "music"), { recursive: true, force: true }); }
 });
+
+test("U83 the cut with effects on the panel (2026-12-02): a sheet that is not ready is not cut; a shoot's effects plan is shown with who wrote it and each graphic and cutaway under its own switch (Leave out / Put back, kept on the plan, refused in words for what is not there); the run starts only when what was confirmed — whether the agent plans first, one text call, or the plan on file is used — is what is true now; one button on the page says which, and Plan again… says the plan on file is kept", async () => {
+  const g = join(brands, GYM), F = (path = "", opts) => call(`/api/client/${GYM}/footage${path}`, opts), runIt = (body) => call("/api/run", { method: "POST", body: { kind: "footage-effects", gym: GYM, ...body } });
+  try {
+    let r = await F("", { method: "POST", body: { title: "With effects", script: "Avoid these three mistakes.\n\nClick the link below." } }); assert.equal(r.status, 200); let d = await r.json(); const id = d.id, sd = join(g, "footage", id);
+    assert.deepEqual([d.effects, d.effects_plans, d.cutting], [null, true, null], "no plan yet: the agent would plan first");
+    r = await runIt({ shoot: id, confirm: { plans: true } }); assert.equal(r.status, 400); assert.match((await r.json()).error, /the sheet is not ready to cut/);
+    assert.equal((await runIt({ shoot: "no-such-shoot", confirm: { plans: true } })).status, 404);
+    r = await F(`/${id}/effects`, { method: "POST", body: { graphic: 0, off: true } }); assert.equal(r.status, 400); assert.match((await r.json()).error, /no effects plan yet/);
+    // A sheet that can be cut: one clip, read (as the listening run leaves it).
+    const fd = join(sd, "files"); mkdirSync(fd, { recursive: true });
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=180x320:rate=10:duration=6", "-f", "lavfi", "-i", "sine=frequency=300:duration=6", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", join(fd, "a-talk.mov")]);
+    const shoot = JSON.parse(readFileSync(join(sd, "shoot.json"), "utf-8")), st = (await import("node:fs")).statSync(join(fd, "a-talk.mov"));
+    shoot.files = [{ name: "a-talk.mov", key: "a-talk.mov", path: join(fd, "a-talk.mov"), source: "dropped", bytes: st.size, mtime: Math.round(st.mtimeMs), read: { seconds: 6, video: { w: 180, h: 320 }, sound: true, phrases: [{ text: "Avoid these three mistakes.", start: 0.5, end: 2.5, kind: "line" }, { text: "Click the link below.", start: 3.2, end: 5, kind: "line" }], music: false, sounds: "", spans: [], to_camera: true, shows: "talks to the camera" } }];
+    writeFileSync(join(sd, "shoot.json"), JSON.stringify(shoot));
+    d = await (await F(`/${id}`)).json(); assert.equal(d.sheet.can_cut, true, JSON.stringify(d.sheet.lines.map((l) => l.state)));
+    // What was confirmed must be what is true now: with no plan the agent plans first.
+    r = await runIt({ shoot: id, confirm: { plans: false } }); assert.equal(r.status, 409); assert.deepEqual([(await r.clone().json()).plans, /look again and confirm/.test((await r.json()).error)], [true, true]);
+    assert.equal((await runIt({ shoot: id })).status, 409, "no confirmation at all");
+    // The agent's plan, written for other words: stale, so the next press plans again.
+    const planFile = join(sd, "effects.json"), plan = { by: "agent", drafted: "2026-12-02T03:00:00.000Z", key: "0000000000000000", drop: [], notes: ["a cutaway to C4 in line 2 was left out: there is no such clip"],
+      closer: [{ from: { line: 2 }, to: { line: 2, end: true } }], cutaways: [{ from: { line: 1, at: "three mistakes" }, to: { line: 1, end: true }, clip: "a-talk.mov" }],
+      graphics: [{ kind: "headline", text: "Avoid these *three mistakes*", from: 0.15, to: { line: 1, end: true, plus: -0.1 } }, { kind: "cta", text: "Click the link below", from: { line: 2, at: "click the link" }, to: { end: true } }] };
+    writeFileSync(planFile, JSON.stringify(plan));
+    d = await (await F(`/${id}`)).json();
+    assert.deepEqual([d.effects.by, d.effects.stale, d.effects_plans, d.effects.closer, d.effects.graphics.map((x) => [x.i, x.kind, x.words, x.line, x.off]), d.effects.cutaways.map((x) => [x.clip, x.line, x.off])], ["agent", true, true, 1, [[0, "headline", "Avoid these three mistakes", null, false], [1, "cta", "Click the link below", 2, false]], [["a-talk.mov", 1, false]]]);
+    // Written by hand: used as it is, never planned over unless asked.
+    delete plan.by; delete plan.key; writeFileSync(planFile, JSON.stringify(plan));
+    d = await (await F(`/${id}`)).json(); assert.deepEqual([d.effects.by, d.effects.stale, d.effects_plans], ["hand", false, false]);
+    r = await runIt({ shoot: id, confirm: { plans: true } }); assert.equal(r.status, 409); assert.equal((await r.json()).plans, false);
+    r = await runIt({ shoot: id, again: true, confirm: { plans: false } }); assert.equal(r.status, 409); assert.equal((await r.json()).plans, true, "asked again: the agent plans");
+    // The owner's switches, kept on the plan.
+    const set = (body, token) => call(`/api/client/${GYM}/footage/${id}/effects`, { method: "POST", body, ...(token === null ? { token: null } : {}) });
+    assert.equal((await set({ graphic: 1, off: true }, null)).status, 403);
+    r = await set({ graphic: 1, off: true }); assert.equal(r.status, 200); assert.deepEqual((await r.json()).effects.graphics.map((x) => x.off), [false, true]);
+    r = await set({ cutaway: 0, off: true }); assert.deepEqual((await r.json()).effects.cutaways.map((x) => x.off), [true]);
+    r = await set({ closer: false }); assert.equal((await r.json()).effects.closer_off, true);
+    assert.deepEqual([JSON.parse(readFileSync(planFile, "utf-8")).graphics[1].off, JSON.parse(readFileSync(planFile, "utf-8")).closer_off], [true, true]);
+    r = await set({ graphic: 7, off: true }); assert.equal(r.status, 400); assert.match((await r.json()).error, /that is not in the plan/);
+    r = await set({ off: true }); assert.equal(r.status, 400); assert.match((await r.json()).error, /say which graphic or cutaway/);
+    r = await set({ closer: true }); assert.equal((await r.json()).effects.closer_off, false);
+    // The page: one button, the plan card, the confirmation that says what happens and what it costs.
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text); return result.value; };
+    const until = async (cond) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(cond))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(cond), cond); };
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u83#/${GYM}/scenes` }, sessionId); await loaded;
+    await until("!!document.querySelector('#vsTabs [data-vtab=\"footage\"]')");
+    await ev("document.querySelector('#vsTabs [data-vtab=\"footage\"]').click(); true");
+    await until(`!!document.querySelector('#ftList [data-shoot="${id}"]')`);
+    await ev(`ftOpen(${JSON.stringify(id)}); true`);
+    await until("!!document.querySelector('#ftFx')");
+    assert.deepEqual(await ev("[!!document.querySelector('#ftFxGo'), !!document.querySelector('#ftCutGo'), document.querySelector('#ftFx').dataset.by, document.querySelectorAll('#ftFx [data-fx^=\"graphic:\"]').length, document.querySelector('#ftFx [data-fx=\"graphic:1\"]').dataset.off, document.querySelector('#ftFx [data-fx=\"cutaway:0\"]').dataset.off, document.querySelector('#ftFx [data-fx=\"closer\"]').dataset.off]"), [true, true, "hand", 2, "1", "1", "0"]);
+    assert.match(await ev("document.querySelector('#ftFxBy').textContent"), /written by hand · 1 graphic, 1 closer framing, 0 cutaways/);
+    assert.match(await ev("document.querySelector('#ftFx [data-fx=\"graphic:0\"]').textContent"), /Headline · Avoid these three mistakes/);
+    assert.match(await ev("document.querySelector('#ftFxNotes').textContent"), /there is no such clip/);
+    // Put back, from the page.
+    await ev("document.querySelector('#ftFx [data-fx=\"graphic:1\"] button').click(); true"); await until("document.querySelector('#ftFx [data-fx=\"graphic:1\"]').dataset.off === '0'");
+    assert.equal(JSON.parse(readFileSync(planFile, "utf-8")).graphics[1].off, undefined);
+    // The one button: with a plan on file there is no call; Plan again… is one small text call and keeps the plan on file.
+    await ev("document.querySelector('#ftFxGo').click(); true"); await until("!!document.querySelector('#ftFxSay')");
+    assert.deepEqual(await ev("[document.querySelector('#ftFxSay').dataset.plans, document.querySelector('#vsGo').textContent, /no call/.test(document.querySelector('#gModal').textContent), /free/.test(document.querySelector('#gModal').textContent), /Stop/.test(document.querySelector('#gModal').textContent)]"), ["0", "Cut with effects", true, true, true]);
+    await ev("document.querySelector('#gModal').innerHTML = ''; document.querySelector('#ftFxAgain').click(); true"); await until("!!document.querySelector('#ftFxSay')");
+    assert.deepEqual(await ev("[document.querySelector('#ftFxSay').dataset.plans, document.querySelector('#vsGo').textContent, /one small text call, under a cent/.test(document.querySelector('#gModal').textContent), /kept beside it under its date \\(it was written by hand\\)/.test(document.querySelector('#gModal').textContent)]"), ["1", "Plan and cut", true, true]);
+    await ev("document.querySelector('#gModal').innerHTML = ''; true");
+    // With no plan the same button says the agent plans first.
+    rmSync(planFile); await ev(`ftOpen(${JSON.stringify(id)}); true`); await until("!!document.querySelector('#ftFxGo') && !document.querySelector('#ftFx')");
+    await ev("document.querySelector('#ftFxGo').click(); true"); await until("!!document.querySelector('#ftFxSay')");
+    assert.deepEqual(await ev("[document.querySelector('#ftFxSay').dataset.plans, document.querySelector('#vsGo').textContent, /The agent plans the effects first/.test(document.querySelector('#gModal').textContent), /her own words, never reworded, never on her face/.test(document.querySelector('#gModal').textContent)]"), ["1", "Plan and cut", true, true]);
+    await ev("document.querySelector('#gModal').innerHTML = ''; true");
+  } finally { rmSync(join(g, "footage"), { recursive: true, force: true }); }
+});
