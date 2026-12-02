@@ -764,6 +764,7 @@ async function pfOpen(gym, tab, batch){
 function render(){
   const seq = ++VIEW_SEQ;
   clearTimeout(G.timer);
+  mgBar();
   $('#main').classList.toggle('full', STATE.tab==='review' && !!STATE.batch);
   const sel = $('#clientSel');
   sel.innerHTML = STATE.clients.length ? STATE.clients.map(c=>`<option value="${esc(c.gym)}" ${c.gym===STATE.sel?'selected':''}>${esc(c.display_name||c.gym)}</option>`).join('') : '<option>No clients yet</option>';
@@ -1876,10 +1877,11 @@ function paintMix(){
 function bStep(k, dir){ const min = k==='generated'?0:1, max = k==='generated'?LIM.photos:6; const v = Math.min(max, Math.max(min, (Number(B.draft[k])||0)+dir)); if (k==='generated') bGenWhy((Number(B.draft[k])||0)+dir > max ? `A batch makes ${max} new photos at most: for more, make a second batch with the same words.` : ''); B.draft[k]=v; const el=$(k==='generated'?'#bGen':'#bLooks'); if (el) el.value=v; B.touched=true; scheduleCheck(); if (k==='generated'){ schedulePreview(); paintMix(); } }
 function paintList(){
   const bs = B.setup.batches, box = $('#bList'); if (!box) return;
-  box.innerHTML = bs.length ? `<div class="camps">${bs.map(b=>{ const r = b.review; return `<div class="camp">${b.thumb?`<img src="${esc(b.thumb)}" alt="">`:'<div class="noimg"></div>'}<div style="flex:1;min-width:0">
+  mgBar();
+  box.innerHTML = bs.length ? `<div class="camps">${bs.map(b=>{ const r = b.review; return `<div class="camp">${mgBox(b)}${b.thumb?`<img src="${esc(b.thumb)}" alt="">`:'<div class="noimg"></div>'}<div style="flex:1;min-width:0">
       <div class="t">${esc(b.words.offer)}${b.words.audience?` · ${esc(b.words.audience)}`:''}</div>
       <div class="d">${esc(b.id)} · ${esc(b.words.locations.join(' / '))}${b.ads?` · ${b.ads} ads${b.stories?` · ${b.stories} Stories`:''}`:b.running?'':b.failed?` · <span class="pill warn">${b.failed.stage==='failed'?'stopped on an error':'did not finish'} · ${b.failed.image_calls} call${b.failed.image_calls===1?'':'s'} used</span>`:b.stopped?` · <span class="pill warn">stopped · ${b.stopped.image_calls} call${b.stopped.image_calls===1?'':'s'} used</span>`:' · planned'}${b.image_calls!=null?` · ${b.image_calls} call${b.image_calls===1?'':'s'}`:''}${r?.unreviewed?` · ${r.unreviewed} to review`:''}${b.published?` · <span class="pill ${b.published.status==='live'?'on':''}">on Facebook · ${esc(b.published.status)}${b.published.leads!=null?` · ${b.published.leads} leads${b.published.cost_per_lead!=null?` at ${b.published.cost_per_lead}`:''}`:''}</span>`:''}</div>
-      <div class="row">${b.running?`<button class="sm primary" onclick="openGenerating('${esc(b.id)}')">Generating… →</button>`:b.ads?`<button class="sm primary" onclick="openReview('${esc(b.id)}')">Review</button>${b.imported?`<span class="hint" data-imported="${esc(b.id)}">${b.imported==='merged'?`Merged from ${(b.merged_from||[]).map(esc).join(' + ')}, as they are: nothing to generate or run again.`:'Real footage, added as it is: nothing to generate or run again.'}</span>`:''}${b.imported==='merged'?`<button class="sm" data-addads="${esc(b.id)}" onclick="aaOpen('${esc(b.id)}')" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves.">Add ads from another batch…</button>`:''}${b.imported==='merged'&&!b.published?`<button class="sm" data-unmerge="${esc(b.id)}" onclick="mgUndo('${esc(b.id)}')">Undo the merge…</button>`:''}${b.imported&&b.imported!=='merged'?`<button class="sm" data-fwords="${esc(b.id)}" onclick="bFootageWords('${esc(b.id)}')">Change the offer name…</button>`:''}${b.merged_into?`<span class="pill" data-merged-into="${esc(b.id)}" title="Its kept ads are in the merged batch; publish that one.">merged into ${esc(b.merged_into)}</span>`:''}<button class="sm" ${b.imported?'hidden':''} onclick="bWords('${esc(b.id)}')">Change words</button><button class="sm" ${b.imported?'hidden':''} data-grow="${esc(b.id)}" onclick="bGrow('${esc(b.id)}')" title="More photos for this batch. The ads it has keep their looks, numbers and your picks.">Add photos…</button>${b.left||b.videos?`<button class="sm" data-again="${esc(b.id)}" onclick="bRunAgain('${esc(b.id)}')" title="${b.left?`${b.left} not finished last time. `:''}Makes only what is missing; everything already made is reused.">Run again…</button>`:''}`:`${b.stopped||b.failed?`<button class="sm primary" onclick="bRunAgain('${esc(b.id)}')">Run again…</button><button class="sm" onclick="openGenerating('${esc(b.id)}')">Open</button>`:''}<button class="sm" onclick="bDiscard('${esc(b.id)}')">Discard</button>`}</div>
+      <div class="row">${b.running?`<button class="sm primary" onclick="openGenerating('${esc(b.id)}')">Generating… →</button>`:b.ads?`<button class="sm primary" onclick="openReview('${esc(b.id)}')">Review</button>${b.imported?`<span class="hint" data-imported="${esc(b.id)}">${b.imported==='merged'?`Merged from ${(b.merged_from||[]).map(esc).join(' + ')}, as they are. Its sources, Stories versions and words are on its Publish Ads screen.`:'Real footage, added as it is: nothing to generate or run again.'}</span>`:''}${b.imported==='merged'?`<button class="sm" data-addads="${esc(b.id)}" onclick="aaOpen('${esc(b.id)}')" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves.">Add ads from another batch…</button>`:''}${b.imported==='merged'&&!b.published?`<button class="sm" data-unmerge="${esc(b.id)}" onclick="mgUndo('${esc(b.id)}')">Undo the merge…</button>`:''}${b.imported&&b.imported!=='merged'?`<button class="sm" data-fwords="${esc(b.id)}" onclick="bFootageWords('${esc(b.id)}')">Change the offer name…</button>`:''}${b.merged_into?`<span class="pill" data-merged-into="${esc(b.id)}" title="Its kept ads are in the merged batch; publish that one.">merged into ${esc(b.merged_into)}</span>`:''}<button class="sm" ${b.imported?'hidden':''} onclick="bWords('${esc(b.id)}')">Change words</button><button class="sm" ${b.imported?'hidden':''} data-grow="${esc(b.id)}" onclick="bGrow('${esc(b.id)}')" title="More photos for this batch. The ads it has keep their looks, numbers and your picks.">Add photos…</button>${b.left||b.videos?`<button class="sm" data-again="${esc(b.id)}" onclick="bRunAgain('${esc(b.id)}')" title="${b.left?`${b.left} not finished last time. `:''}Makes only what is missing; everything already made is reused.">Run again…</button>`:''}`:`${b.stopped||b.failed?`<button class="sm primary" onclick="bRunAgain('${esc(b.id)}')">Run again…</button><button class="sm" onclick="openGenerating('${esc(b.id)}')">Open</button>`:''}<button class="sm" onclick="bDiscard('${esc(b.id)}')">Discard</button>`}</div>
     </div></div>`; }).join('')}</div>` : '<div class="hint">No campaigns yet. Fill in the brief above and press Generate.</div>';
 }
 
@@ -2204,9 +2206,9 @@ async function viewReviewList(v, seq=VIEW_SEQ){
   v.innerHTML = '<h1>Pick Ads</h1><p class="sub">Loading…</p>';
   B.gym = STATE.sel; await loadSetup();
   if (seq !== VIEW_SEQ) return;
-  const bs = B.setup.batches.filter(b=>b.ads || b.running);
+  const bs = B.setup.batches.filter(b=>b.ads || b.running); mgBar();
   v.innerHTML = `<h1>Pick Ads</h1><p class="sub">Go through each campaign's ads and keep the ones to run. Picks save as you go; nothing is downloaded or moved by hand.</p>
-  ${bs.length ? `<div class="camps">${bs.map(b=>{ const r=b.review; return `<div class="camp">${b.thumb?`<img src="${esc(b.thumb)}" alt="">`:'<div class="noimg"></div>'}<div style="flex:1;min-width:0">
+  ${bs.length ? `<div class="camps">${bs.map(b=>{ const r=b.review; return `<div class="camp">${mgBox(b)}${b.thumb?`<img src="${esc(b.thumb)}" alt="">`:'<div class="noimg"></div>'}<div style="flex:1;min-width:0">
       <div class="t">${esc(b.words.offer)}${b.words.audience?` · ${esc(b.words.audience)}`:''}</div>
       <div class="d">${esc(b.id)}${b.ads?` · ${b.ads} ads${b.stories?` · ${b.stories} Stories`:''}`:''}</div>
       <div class="d">${b.running?'<span class="pill navy">generating…</span>':r?`<span class="pill on">${r.kept} kept</span> ${r.excluded?`<span class="pill err">${r.excluded} excluded</span>`:''} ${r.unreviewed?`<span class="pill warn">${r.unreviewed} to review</span>`:''}`:''}</div>
@@ -2286,7 +2288,11 @@ function paintFoot(busy){
   const d = R.data, box = $('#rvFoot'); if (!box) return;
   const st = d.stories;
   box.innerHTML = !d.made ? `<span>The ads render once every photo is in. You can review the photos meanwhile.</span>${d.run?`<button class="sm" onclick="openGenerating('${esc(R.id)}')">Watch progress →</button>`:''}<span class="spacer"></span>`
-    : d.imported === 'merged' ? `<span id="rvImported">Merged from other batches, as they are: each ad came with its Stories version. To change an ad, change it in the batch it came from and merge again.</span>`
+    : d.imported === 'merged' ? `<span id="rvImported">Merged from other batches, as they are. Stories versions and new words are made in the batch each ad came from and brought back here.</span>
+      <button class="sm" id="rvMsStories" onclick="msStories('${esc(R.id)}')" ${busy?'disabled':''}>Make Stories versions…</button>
+      <button class="sm" id="rvMwWords" onclick="mwOpen('${esc(R.id)}')" ${busy?'disabled':''}>Change the words…</button>
+      <button class="sm ok" onclick="openPublish('${esc(R.id)}')" ${busy?'disabled':''}>Publish Ads →</button>
+      <span class="spacer"></span><span id="rvSaved">${d.saved?'Picks saved':''}</span>`
     : d.imported ? `<span id="rvImported">Real footage, added as it is. Each video is 9:16 already, so there is no Stories version to make and nothing to run again.</span>
       <button class="sm ok" onclick="openPublish('${esc(R.id)}')" ${busy?'disabled':''}>Publish Ads →</button>
       <span class="spacer"></span><span id="rvSaved">${d.saved?'Picks saved':''}</span>`
@@ -2658,13 +2664,13 @@ async function viewExports(v, seq=VIEW_SEQ){
   if (B.gym !== STATE.sel || !B.setup){ B.gym = STATE.sel; await loadSetup(); }
   if (seq !== VIEW_SEQ) return;
   const bs = (B.setup?.batches||[]).filter(b=>b.ads);
-  const canMerge = bs.filter(mgCan).length >= 2;
+  const canMerge = bs.filter(mgCan).length >= 2; mgBar();
   v.innerHTML = `<div class="row" style="align-items:flex-start"><div style="flex:1"><h1>Publish Ads</h1><p class="sub">Every campaign with ads: its kept ads go to the gym's Facebook ad account as a campaign, one ad set per location callout and one ad per kept ad — every object paused, nothing switched on here.</p></div>
-    <button id="mgOpen" ${canMerge?'':'disabled'} title="${canMerge?'Two or more batches as one campaign: their kept ads in one batch, published together.':'Merging needs two batches with ads that are not on Facebook yet.'}" onclick="mgOpen()">Merge batches…</button></div>
+    <button id="mgOpen" ${canMerge?'':'disabled'} title="${canMerge?'Any batches as one campaign: their kept ads in one batch, published together. A merged batch can take more.':'Merging needs two batches with ads.'}" onclick="mgOpen()">Merge batches…</button></div>
   ${bs.length ? bs.map(b=>{ const r=b.review||{}; return `<div class="card" data-batch="${esc(b.id)}"><div class="row" style="gap:14px">
-      ${b.thumb?`<img src="${esc(b.thumb)}" alt="" style="width:64px;height:64px;border-radius:8px;object-fit:cover">`:''}
+      ${mgBox(b)}${b.thumb?`<img src="${esc(b.thumb)}" alt="" style="width:64px;height:64px;border-radius:8px;object-fit:cover">`:''}
       <div style="flex:1"><b>${esc(b.words.offer)}</b> · ${esc(b.words.locations.join(' / '))}${b.words.audience?` · ${esc(b.words.audience)}`:''}
-        <div class="hint">${esc(b.id)} · ${b.ads} ads · ${r.kept||0} kept${r.excluded?`, ${r.excluded} excluded`:''}${r.unreviewed?`, ${r.unreviewed} to review`:''}${b.imported==='merged'?'':` · ${b.stories} Stories versions`}</div>
+        <div class="hint">${esc(b.id)} · ${b.ads} ads · ${r.kept||0} kept${r.excluded?`, ${r.excluded} excluded`:''}${r.unreviewed?`, ${r.unreviewed} to review`:''} · ${b.stories} Stories versions</div>
         ${b.imported==='merged'?`<div class="hint" data-merged-from="${esc(b.id)}">Merged from ${(b.merged_from||[]).map(esc).join(' + ')}</div>`:''}${b.merged_into?`<div class="hint" data-merged-into="${esc(b.id)}" style="color:var(--warn)">Its kept ads are in the merged batch <b>${esc(b.merged_into)}</b>: publish that one.</div>`:''}</div>
       <button class="sm" onclick="openReview('${esc(b.id)}')">Pick ads</button><button class="sm ${b.merged_into?'':'primary'}" onclick="openPublish('${esc(b.id)}')">Open →</button></div></div>`; }).join('') : '<div class="empty">No campaign has ads yet. Create one first.</div>'}`;
 }
@@ -2748,51 +2754,193 @@ async function avRun(){
   } catch(e){ AV.busy = false; AV.error = e.message; avPaint(); }
 }
 
-// ── Merge batches (2026-11-22) ───────────────────────────────────────────────
-// Two or more finished batches as one: their ads that are not excluded, as they are, in ONE new batch — so they are
-// published as one campaign (one ad set for each area the images name). Tick the batches, read what it comes to (the
-// server works it out with nothing written), confirm. The batches themselves are left as they are; Undo the merge
-// sets the merged batch aside and frees them. Nothing is generated and nothing costs anything.
-const MG = { picked: new Set(), plan: null, busy: false, error: null };
-const mgCan = (b) => b.ads && !b.published && b.imported !== 'merged' && !b.running;
+// ── Merge batches (2026-11-22; any batches since 2026-12-02) ─────────────────
+// Tick any finished batches — plain ones, added videos, merged ones — and the server says what merging them means with
+// nothing written: with no merged batch among them a new one is made; with one, the others JOIN it (a second merged
+// batch is emptied into it and set aside, never deleted). Per batch: the kept ads only, or the kept ones and the ones
+// not looked at. Per ad: left out by a click on its tile. Each problem has its fix beside it. Nothing is generated.
+const MG = { picked: new Set(), plan: null, busy: false, error: null, take: {}, leave: new Set(), into: null, picker: false, sel: new Set(), gym: null };
+const mgCan = (b) => b.ads && !b.running && !(b.published && b.imported !== 'merged');
+const mgWhyNot = (b) => b.running ? 'being made right now' : b.published && b.imported !== 'merged' ? 'on Facebook already as its own campaign' : '';
+const mgN = (k, w='ad') => `${k} ${w}${k===1?'':'s'}`;
 function mgOpen(pre = []){
-  MG.picked = new Set(pre); MG.plan = null; MG.error = null; mgPaint(); if (MG.picked.size >= 2) mgPlan();
+  Object.assign(MG, { picked: new Set(pre), plan: null, error: null, take: {}, leave: new Set(), into: null, picker: false });
+  mgPaint(); if (MG.picked.size >= 2) mgPlan();
 }
 function mgPaint(){
-  const bs = (B.setup?.batches||[]).filter(b => b.ads), P = MG.plan;
-  const row = (b) => { const ok = mgCan(b), r = b.review||{}, why = b.published ? 'on Facebook already' : b.imported === 'merged' ? 'a merged batch itself' : b.running ? 'being made right now' : '';
+  const bs = (B.setup?.batches||[]).filter(b => b.ads), P = MG.plan, join = P && P.mode === 'join';
+  const row = (b) => { const ok = mgCan(b), r = b.review||{}, why = mgWhyNot(b);
     return `<label class="mgrow" data-mg="${esc(b.id)}" style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-weight:400;color:var(--text);${ok?'':'opacity:.55'}">
       <input type="checkbox" style="width:auto;margin:0" ${MG.picked.has(b.id)?'checked':''} ${ok?'':'disabled'} onchange="mgTick('${esc(b.id)}', this.checked)">
       ${b.thumb?`<img src="${esc(b.thumb)}" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:cover">`:''}
-      <span style="flex:1"><b>${esc(b.words.offer)}</b> · ${esc((b.words.locations||[]).join(' / '))}<br><span class="hint">${esc(b.id)} · ${b.ads} ads · ${r.kept||0} kept${r.excluded?`, ${r.excluded} excluded`:''}${r.unreviewed?`, ${r.unreviewed} to review`:''}${b.videos||b.imported?' · videos':''}${why?` · <b>${why}</b>`:''}${b.merged_into?` · already in ${esc(b.merged_into)}`:''}</span></span></label>`; };
+      <span style="flex:1"><b>${esc(b.words.offer)}</b> · ${esc((b.words.locations||[]).join(' / '))}${b.imported==='merged'?` <span class="pill navy" data-mg-merged>merged batch${b.published?' · on Facebook':''}</span>`:''}${join && P.target===b.id?` <span class="pill on" data-mg-target>the others join this</span>`:''}<br><span class="hint">${esc(b.id)} · ${b.ads} ads · ${r.kept||0} kept${r.excluded?`, ${r.excluded} excluded`:''}${r.unreviewed?`, ${r.unreviewed} to review`:''}${b.videos||b.imported?' · videos':''}${why?` · <b>${why}</b>`:''}${b.merged_into?` · already in ${esc(b.merged_into)}`:''}</span></span></label>`; };
+  const over = P ? (P.areas||[]).filter(a => a.after > 50) : [], left = MG.leave.size;
+  const src = (x) => `<div class="hint" data-mg-src="${esc(x.id)}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:3px"><span>From ${esc(x.id)}: ${x.ads} of ${x.of} ads${x.left.excluded?` · the ${x.left.excluded} you excluded stay behind`:''}${x.left.unpicked?` · ${x.left.unpicked} not looked at stay behind`:''}${x.left.chosen?` · ${x.left.chosen} left out by you`:''}${x.already?` · ${x.already} already there`:''}${x.merged?' · its ads move, and it is set aside':''}</span>${x.open||x.take==='kept'?`<select data-mg-take="${esc(x.id)}" style="width:auto;height:26px;font-size:12px;padding:0 6px" onchange="mgTake('${esc(x.id)}', this.value)"><option value="open" ${x.take==='kept'?'':'selected'}>Kept, and the ones not looked at</option><option value="kept" ${x.take==='kept'?'selected':''}>Kept only</option></select>`:''}</div>`;
+  const tile = (l) => `<button type="button" data-mg-tile="${esc(l.key)}" onclick="mgLeave('${esc(l.key)}')" title="${esc(l.from)} · ${esc(l.folder)}${l.kept?' · kept by you':' · not looked at'}" style="position:relative;padding:0;border:2px solid ${MG.leave.has(l.key)?'var(--err)':'transparent'};border-radius:8px;overflow:hidden;background:#000;cursor:pointer;opacity:${MG.leave.has(l.key)?'.35':'1'}"><img src="${esc(l.url)}" alt="" loading="lazy" style="display:block;width:76px;height:95px;object-fit:cover">${l.kind==='video'?'<span style="position:absolute;left:4px;top:3px;color:#fff;font-size:11px">▶</span>':''}${l.kept?'<span style="position:absolute;right:4px;top:3px;color:#fff;font-size:11px">✓</span>':''}</button>`;
+  const fix = (cls, text, btn='') => `<div data-mg-fix="${cls}" style="display:flex;gap:10px;align-items:center;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--warn-soft);color:var(--warn);font-size:13px"><span style="flex:1">${text}</span>${btn}</div>`;
   const sum = !P ? `<p class="hint" id="mgSum" style="margin:10px 0 0">${MG.picked.size < 2 ? 'Tick two batches or more.' : MG.busy ? 'Working out what merging comes to…' : ''}</p>`
     : `<div id="mgSum" style="margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px">
-        <b>${P.ads} ads in one batch</b> · ${P.images} image${P.images===1?'':'s'}${P.videos?`, ${P.videos} video${P.videos===1?'':'s'}`:''}${P.cards?`, ${P.cards} card${P.cards===1?'':'s'}`:''} · <b>${Object.keys(P.by_location).length} ad set${Object.keys(P.by_location).length===1?'':'s'}</b>: ${Object.entries(P.by_location).map(([l,n])=>`${esc(l)} (${n})`).join(', ')}
-        <div class="hint" style="margin-top:4px">${esc(P.offer||'')}${P.audience?` · ${esc(P.audience)}`:''} · the new batch is called <b>${esc(P.batch_id)}</b></div>
-        ${P.sources.map(x=>`<div class="hint" data-mg-src="${esc(x.id)}">From ${esc(x.id)}: ${x.ads} of ${x.of} ads${x.left.excluded?` · the ${x.left.excluded} you excluded stay behind`:''}</div>`).join('')}
-        ${(P.notes||[]).map(n=>`<div class="hint" data-mg-note style="margin-top:4px">· ${esc(n)}</div>`).join('')}
+        ${join ? `<b>${mgN(P.adds)} join ${esc(P.target)}</b> · <b>${P.total} ads in it</b>` : `<b>${P.total} ads in one batch</b>`} · ${[P.images && mgN(P.images,'image'), P.videos && mgN(P.videos,'video'), P.cards && mgN(P.cards,'card')].filter(Boolean).join(', ')} · <b>${mgN((P.areas||[]).length,'ad set')}</b>: ${(P.areas||[]).map(a=>`<span data-mg-area="${esc(a.area)}" style="${a.after>50?'color:var(--err);font-weight:600':''}">${esc(a.area)} (${join && a.have ? `${a.have} + ${a.adds} = ${a.after}` : a.after})</span>`).join(', ')}
+        <div class="hint" style="margin-top:4px">${esc(P.offer||'')}${P.audience?` · ${esc(P.audience)}`:''} · ${join ? `one of them is a merged batch already, so the others join it${(P.targets||[]).length>1?` · join: <select id="mgInto" style="width:auto;height:26px;font-size:12px;padding:0 6px" onchange="mgInto(this.value)">${P.targets.map(t=>`<option value="${esc(t)}" ${t===P.target?'selected':''}>${esc(t)}</option>`).join('')}</select>`:''}` : `the new batch is called <b>${esc(P.batch_id)}</b>`}</div>
+        ${P.sources.map(src).join('')}
+        ${over.map(a=>fix('over', `<b>${esc(a.area)}</b> would hold ${a.after} ads. Facebook allows 50 in an ad set, paused ones included: ${a.after-50} too many. You can merge anyway and exclude them on Pick Ads.`, `<button class="sm" id="mgPick" onclick="mgPicker()">${MG.picker?'Hide the ads':`Choose the ${a.after-50} to leave out`}</button>`)).join('')}
+        ${!over.length && (left || MG.picker) ? `<div class="hint" style="margin-top:6px"><a href="#" onclick="mgPicker();return false" id="mgPick">${MG.picker?'Hide the ads':`${left} left out by you: show the ads`}</a></div>` : ''}
+        ${!over.length && !left && !MG.picker && (P.list||[]).length ? `<div class="hint" style="margin-top:6px"><a href="#" onclick="mgPicker();return false" id="mgPick">Leave some ads out…</a></div>` : ''}
+        ${MG.picker ? `<div id="mgTiles" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-height:230px;overflow:auto">${(P.list||[]).map(tile).join('')}</div><div class="hint" id="mgLeft" style="margin-top:4px">Click an ad to leave it out, again to put it back. ${left} left out${over.length?` · ${over.map(a=>`${a.after-50} still too many in ${esc(a.area)}`).join(', ')}`:''}.</div>` : ''}
+        ${P.no_story ? fix('stories', `${mgN(P.no_story,'image')} ${P.no_story===1?'has':'have'} no Stories version yet. Right after the merge the batch offers to make them, in the batch they came from, with the cost said first.`) : ''}
+        ${(P.notes||[]).filter(n=>!/Facebook allows 50 in an ad set|no Stories version/.test(n)).map(n=>`<div class="hint" data-mg-note style="margin-top:4px">· ${esc(n)}</div>`).join('')}
         ${(P.problems||[]).map(n=>`<div class="hint" data-mg-problem style="margin-top:4px;color:var(--err)">${esc(n.charAt(0).toUpperCase()+n.slice(1))}.</div>`).join('')}</div>`;
-  $('#gModal').innerHTML = `<div class="modal" onclick="if(event.target===this)$('#gModal').innerHTML=''"><div class="card" id="mgCard" style="max-width:720px">
+  $('#gModal').innerHTML = `<div class="modal" onclick="if(event.target===this)$('#gModal').innerHTML=''"><div class="card" id="mgCard" style="max-width:760px;max-height:92vh;overflow:auto">
     <h3>Merge batches</h3>
-    <p class="hint">The ads you have not excluded, from each batch you tick, go into <b>one new batch</b> as they are — images with their Stories versions, videos, your Keeps. You publish that one batch as one campaign. The batches themselves stay as they are, nothing is generated, and it costs nothing. It can be undone.</p>
-    <div style="max-height:300px;overflow:auto">${bs.map(row).join('') || '<p class="hint">No batch has ads yet.</p>'}</div>
+    <p class="hint">Tick any batches. The ads you have not excluded go into <b>one batch</b> as they are — images with their Stories versions, videos, your Keeps — and you publish that batch as one campaign. With a merged batch among them, the others join it. The batches themselves stay as they are, nothing is generated, it costs nothing, and it can be undone.</p>
+    <div style="max-height:260px;overflow:auto">${bs.map(row).join('') || '<p class="hint">No batch has ads yet.</p>'}</div>
     ${sum}
     <p class="hint" id="mgWhy" style="color:var(--err);min-height:18px;margin:6px 0 0">${esc(MG.error||'')}</p>
-    <div class="row" style="margin-top:8px"><div class="spacer"></div><button onclick="$('#gModal').innerHTML=''">Cancel</button><button class="primary" id="mgGo" ${P && P.ready && !MG.busy ? '' : 'disabled'} onclick="mgRun()">${P && P.ready ? `Merge into one batch of ${P.ads} ads` : 'Merge'}</button></div></div></div>`;
+    <div class="row" style="margin-top:8px"><span class="hint" style="margin:0">Undo is on the merged batch.</span><div class="spacer"></div><button onclick="$('#gModal').innerHTML=''">Cancel</button><button class="primary" id="mgGo" ${P && P.ready && !MG.busy ? '' : 'disabled'} onclick="mgRun()">${P && P.ready ? (join ? `Add ${mgN(P.adds)}: ${P.total} in the batch` : `Merge into one batch of ${P.total} ads`) : 'Merge'}</button></div></div></div>`;
 }
-function mgTick(id, on){ if (on) MG.picked.add(id); else MG.picked.delete(id); MG.plan = null; MG.error = null; if (MG.picked.size >= 2) mgPlan(); else mgPaint(); }
+function mgTick(id, on){ if (on) MG.picked.add(id); else { MG.picked.delete(id); delete MG.take[id]; for (const k of [...MG.leave]) if (k.startsWith(id + '/')) MG.leave.delete(k); } MG.plan = null; MG.error = null; if (MG.picked.size >= 2) mgPlan(); else mgPaint(); }
+function mgTake(id, v){ if (v === 'kept') MG.take[id] = 'kept'; else delete MG.take[id]; mgPlan(); }
+function mgInto(id){ MG.into = id; mgPlan(); }
+function mgPicker(){ MG.picker = !MG.picker; mgPaint(); }
+function mgLeave(key){ if (MG.leave.has(key)) MG.leave.delete(key); else MG.leave.add(key); mgPlan(); }
+const mgBody = () => ({ sources:[...MG.picked], take: MG.take, leave:[...MG.leave], ...(MG.into ? { into: MG.into } : {}) });
 async function mgPlan(){
-  MG.busy = true; mgPaint(); const asked = [...MG.picked].join('|');
-  try { const p = await api(`/api/client/${STATE.sel}/batches/merge`, { method:'POST', body:{ sources:[...MG.picked], dry:true } }); if (asked === [...MG.picked].join('|')) MG.plan = p; }
+  MG.busy = true; if (!MG.plan) mgPaint(); const asked = JSON.stringify(mgBody());
+  try { const p = await api(`/api/client/${STATE.sel}/batches/merge`, { method:'POST', body:{ ...mgBody(), dry:true } }); if (asked === JSON.stringify(mgBody())) { MG.plan = p; MG.error = null; } }
   catch(e){ MG.error = e.message; }
-  MG.busy = false; if ($('#mgCard')) mgPaint();
+  MG.busy = false; if ($('#mgCard')) { const top = $('#mgTiles')?.scrollTop || 0; mgPaint(); if ($('#mgTiles')) $('#mgTiles').scrollTop = top; }
 }
 async function mgRun(){
   const P = MG.plan; if (!P || !P.ready || MG.busy) return; MG.busy = true; mgPaint();
   try {
-    const r = await api(`/api/client/${STATE.sel}/batches/merge`, { method:'POST', body:{ sources:[...MG.picked], confirm:{ ads: P.ads } } });
-    $('#gModal').innerHTML = ''; MG.busy = false; await loadSetup(); toast(`Merged: ${r.ads} ads in ${r.batch_id}. The batches it came from are as they were.`, 'ok'); openPublish(r.batch_id);
+    const r = await api(`/api/client/${STATE.sel}/batches/merge`, { method:'POST', body:{ ...mgBody(), confirm:{ total: P.total } } });
+    $('#gModal').innerHTML = ''; MG.busy = false; MG.sel.clear(); await loadSetup();
+    toast(r.mode === 'join' ? `Added ${mgN(r.adds)}: ${r.ads} in ${r.batch_id} now. Nothing that was there moved.` : `Merged: ${r.ads} ads in ${r.batch_id}. The batches it came from are as they were.`, 'ok');
+    SRC.after = P.no_story ? r.batch_id : null;            // the Sources card offers the Stories versions as soon as it has loaded
+    if (STATE.tab === 'publish' && STATE.batch === r.batch_id) { PB.data = null; viewPublish($('#view')); } else openPublish(r.batch_id);
   } catch(e){ MG.busy = false; MG.error = e.message; MG.plan = null; if ($('#mgCard')) { mgPaint(); mgPlan(); } }
+}
+// Tick boxes on the batch lists (Generate Creatives, Pick Ads, Publish Ads): tick two or more and merge from there.
+const mgBox = (b) => mgCan(b) ? `<label class="mgsel" title="Tick two batches or more to merge them" style="display:flex;align-items:center;margin:0;padding:0 2px"><input type="checkbox" data-mgsel="${esc(b.id)}" style="width:auto;margin:0" ${MG.sel.has(b.id)?'checked':''} onchange="mgSel('${esc(b.id)}', this.checked)"></label>` : '';
+function mgSel(id, on){ if (on) MG.sel.add(id); else MG.sel.delete(id); mgBar(); }
+function mgBar(){
+  if (MG.gym !== STATE.sel){ MG.gym = STATE.sel; MG.sel.clear(); }
+  let bar = $('#mgBar'); const onList = ['batch','review','exports'].includes(STATE.tab) && !STATE.batch;
+  if (!onList || !MG.sel.size){ if (bar) bar.remove(); return; }
+  if (!bar){ bar = document.createElement('div'); bar.id = 'mgBar'; bar.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:40;display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--navy);color:#fff;box-shadow:0 6px 24px rgba(4,17,49,.25);font-size:13.5px'; document.body.appendChild(bar); }
+  bar.innerHTML = `<span id="mgBarN">${mgN(MG.sel.size,'batch').replace('batchs','batches')} selected</span><button class="sm" id="mgBarGo" ${MG.sel.size>=2?'':'disabled'} title="${MG.sel.size>=2?'':'Tick one more batch'}" onclick="mgOpen([...MG.sel])">Merge…</button><button class="sm" id="mgBarClear" onclick="MG.sel.clear(); document.querySelectorAll('[data-mgsel]').forEach(x=>x.checked=false); mgBar()">Clear</button>`;
+}
+
+// ── A merged batch and the batches its ads came from (2026-12-02) ────────────
+// The Sources card on a merged batch's Publish Ads screen: each batch its ads came from with what Update would bring
+// (new ads, Stories versions made there since, ads changed there since — never over a pick made here), Remove, the
+// Stories versions and the words for the whole batch, and Undo for the last step. Every action says what it comes to
+// first; nothing is deleted (what leaves is set aside).
+const SRC = { id: null, data: null, error: null, after: null };
+async function srcLoad(id){
+  SRC.id = id; SRC.data = null; SRC.error = null; srcPaint();
+  try { const d = await api(`/api/client/${STATE.sel}/batch/${id}/sources`); if (SRC.id === id) SRC.data = d; } catch(e){ if (SRC.id === id) SRC.error = e.message; }
+  if (SRC.id === id) { srcPaint(); if (SRC.after === id) { SRC.after = null; if (SRC.data?.stories?.ads || SRC.data?.stories?.on_file) msStories(id); } }
+}
+function srcPaint(){
+  const box = $('#srcCard'); if (!box) return;
+  const D = SRC.data, id = SRC.id;
+  if (!D){ box.innerHTML = `<h3 style="margin:0">Sources</h3><p class="hint" id="srcState">${SRC.error ? esc(SRC.error) : 'Reading the batches these ads came from…'}</p>`; return; }
+  const busy = !!D.running, said = (r) => [r.fresh && `${mgN(r.fresh,'new ad')}`, r.stories && `${mgN(r.stories,'Stories version')} made there`, r.changed && `${mgN(r.changed,'changed ad')}`].filter(Boolean).join(' · ');
+  const row = (r) => `<div class="row" data-src="${esc(r.id)}" style="gap:10px;padding:8px 0;border-top:1px solid var(--line);align-items:center">
+      <div style="flex:1;min-width:0"><b>${esc(r.id)}</b> <span class="hint" style="margin:0">· ${mgN(r.here)} here${r.kept?`, ${r.kept} kept`:''}${r.excluded?`, ${r.excluded} excluded`:''}${r.on_meta?` · ${r.on_meta} on Facebook`:''}${r.take==='kept'?' · kept ads only':''}${r.left_out?` · ${r.left_out} left out by you`:''}</span>
+        <div class="hint" data-src-state style="margin:2px 0 0;${!r.there?'color:var(--warn)':said(r)?'color:var(--navy);font-weight:600':''}">${!r.there ? 'This batch is no longer there: its ads stay here as they are.' : said(r) || 'Up to date'}${r.gone?` · ${mgN(r.gone)} no longer there`:''}</div></div>
+      ${r.there && said(r) ? `<button class="sm primary" data-src-update="${esc(r.id)}" ${busy?'disabled':''} onclick="srcUpdate('${esc(r.id)}')">Update…</button>` : ''}
+      <button class="sm" data-src-remove="${esc(r.id)}" ${busy||r.only?'disabled':''} title="${r.only?'These are the only ads here: undo the merge instead':'Its ads leave this batch and are set aside, never deleted'}" onclick="srcRemove('${esc(r.id)}')">Remove…</button></div>`;
+  const changed = D.sources.filter(r => r.there && said(r)).length, st = D.stories || {}, w = D.words || {}, u = D.undo;
+  box.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">Sources · ${mgN(D.sources.length,'batch').replace('batchs','batches')}</h3><div class="spacer"></div>
+      ${changed > 1 ? `<button class="sm primary" id="srcUpdateAll" ${busy?'disabled':''} onclick="srcUpdate(null)">Update all · ${mgN(D.changes,'change')}…</button>` : ''}
+      <button class="sm" id="srcAdd" ${busy?'disabled':''} onclick="srcAdd('${esc(id)}')" title="Tick any other batches: their ads join this one">Merge more batches in…</button></div>
+    <p class="hint">The batches these ads came from. <b>Update</b> brings what is new there — new ads, Stories versions, re-rendered words — and never changes a pick you made here. <b>Remove</b> takes a batch's ads out again (set aside, never deleted).</p>
+    ${D.sources.map(row).join('')}
+    <div class="row" id="srcStories" style="gap:10px;padding:8px 0;border-top:1px solid var(--line);align-items:center"><div style="flex:1"><b>Stories versions</b> <span class="hint" style="margin:0">· ${st.ads ? `${mgN(st.ads,'image')} ${st.ads===1?'has':'have'} none` : st.on_file ? `${mgN(st.on_file,'version')} made in ${st.on_file===1?'its':'their'} batch since: Update brings ${st.on_file===1?'it':'them'}` : 'every image that can have one has it'}${st.stuck?` · ${st.stuck} cannot get one (the batch they came from is gone)`:''}</span></div>
+      ${st.ads ? `<button class="sm ${changed?'':'primary'}" id="srcStoriesGo" ${busy?'disabled':''} onclick="msStories('${esc(id)}')">Make Stories versions…</button>` : ''}</div>
+    <div class="row" id="srcWords" style="gap:10px;padding:8px 0;border-top:1px solid var(--line);align-items:center"><div style="flex:1"><b>Words</b> <span class="hint" style="margin:0">· ${esc(w.offer||'')} · ${esc((w.locations||[]).join(' / '))}${w.audience?` · ${esc(w.audience)}`:''}</span></div>
+      <button class="sm" id="srcWordsGo" ${busy?'disabled':''} onclick="mwOpen('${esc(id)}')">Change the words…</button></div>
+    <div class="row" id="srcHistory" style="gap:10px;padding:8px 0;border-top:1px solid var(--line);align-items:center"><div style="flex:1"><b>Last step</b> <span class="hint" style="margin:0" id="srcLast">· ${u ? `${esc(u.step.text)} (${esc(String(u.step.at).slice(0,10))})` : 'the merge itself'}${u && !u.ready ? ` — ${esc(u.why)}` : ''}</span></div>
+      ${u ? `<button class="sm" id="srcUndo" ${busy||!u.ready?'disabled':''} onclick="srcUndo()">Undo this step…</button>` : D.on_meta ? '' : `<button class="sm" id="srcUnmerge" ${busy?'disabled':''} onclick="mgUndo('${esc(id)}')">Undo the merge…</button>`}</div>
+    ${busy ? `<p class="hint" style="color:var(--warn)">A run is going on this batch (${esc(D.running.label)}): these wait until it ends.</p>` : ''}`;
+}
+async function srcReload(){ if (STATE.tab === 'publish' && STATE.batch === SRC.id) { PB.data = null; await viewPublish($('#view')); } else if (SRC.id) srcLoad(SRC.id); if (B.gym === STATE.sel) loadSetup(); }
+function srcAdd(id){ const go = () => mgOpen([id]); if (B.gym === STATE.sel && B.setup) go(); else { B.gym = STATE.sel; loadSetup().then(go); } }
+/** One confirmation for a step on a merged batch: what it comes to (the server's own numbers and notes), then the click. */
+function srcAsk({ title, lines, notes = [], problems = [], go, label, danger = false }){
+  $('#gModal').innerHTML = `<div class="modal" onclick="if(event.target===this)$('#gModal').innerHTML=''"><div class="card" id="srcAsk" style="max-width:600px">
+    <h3>${title}</h3>${lines.map(l=>`<p class="hint" style="color:var(--text)">${l}</p>`).join('')}
+    ${notes.map(n=>`<div class="hint" data-src-note style="margin-top:4px">· ${esc(n)}</div>`).join('')}
+    ${problems.map(n=>`<div class="hint" data-src-problem style="margin-top:4px;color:var(--err)">${esc(n.charAt(0).toUpperCase()+n.slice(1))}.</div>`).join('')}
+    <p class="hint" id="srcAskWhy" style="color:var(--err);min-height:18px;margin:6px 0 0"></p>
+    <div class="row" style="margin-top:8px"><div class="spacer"></div><button onclick="$('#gModal').innerHTML=''">Cancel</button><button class="${danger?'':'primary'}" id="srcAskGo" ${problems.length?'disabled':''}>${label}</button></div></div></div>`;
+  $('#srcAskGo').onclick = async () => { const b = $('#srcAskGo'); b.disabled = true; try { await go(); $('#gModal').innerHTML = ''; } catch(e){ if ($('#srcAskWhy')) $('#srcAskWhy').textContent = e.message; b.disabled = false; } };
+}
+async function srcUpdate(source){
+  const id = SRC.id, body = source ? { sources:[source] } : {};
+  let P; try { P = await api(`/api/client/${STATE.sel}/batch/${id}/sources/update`, { method:'POST', body:{ ...body, dry:true } }); } catch(e){ toast(e.message, 'err'); return; }
+  if (!P.changes && !(P.problems||[]).length){ toast('Nothing has changed in the batches these ads came from.', 'ok'); return; }
+  srcAsk({ title: source ? `Update from ${esc(source)}` : 'Update from every source', label: `Update: ${mgN(P.changes,'change')}`, notes: P.notes, problems: P.problems,
+    lines: [`<b>${[P.fresh && `${mgN(P.fresh,'new ad')} join`, P.stories && `${mgN(P.stories,'ad')} get${P.stories===1?'s':''} ${P.stories===1?'its':'their'} Stories version`, P.changed && `${mgN(P.changed,'ad')} ${P.changed===1?'is':'are'} replaced by the one as it is there now`].filter(Boolean).join(' · ')}.</b>`, 'Your picks here stay as they are; a new ad comes with the Keep it has there. Nothing is generated and it costs nothing. What an update replaces is set aside, and the step can be undone.'],
+    go: async () => { const r = await api(`/api/client/${STATE.sel}/batch/${id}/sources/update`, { method:'POST', body:{ ...body, confirm:{ changes: P.changes } } }); toast(`Updated: ${[r.added.length && `${mgN(r.added.length,'new ad')}`, r.stories && `${mgN(r.stories,'Stories version')}`, r.changed && `${mgN(r.changed,'changed ad')}`].filter(Boolean).join(', ')}.`, 'ok'); await srcReload(); } });
+}
+async function srcRemove(source){
+  const id = SRC.id; let P; try { P = await api(`/api/client/${STATE.sel}/batch/${id}/sources/remove`, { method:'POST', body:{ source, dry:true } }); } catch(e){ toast(e.message, 'err'); return; }
+  srcAsk({ title: `Take ${esc(source)}'s ads out`, label: `Take out ${mgN(P.ads)}`, danger: true, notes: P.notes, problems: P.problems,
+    lines: [`<b>${mgN(P.ads)} leave this batch</b>${P.kept?` (${P.kept} kept by you)`:''}; ${P.left} stay. They are set aside in the batch's folder, never deleted, and ${esc(source)} is as it always was: it can be published by itself or merged again.`, 'The step can be undone.'],
+    go: async () => { const r = await api(`/api/client/${STATE.sel}/batch/${id}/sources/remove`, { method:'POST', body:{ source, confirm:{ ads: P.ads } } }); toast(`${mgN(r.removed.length)} taken out: ${r.ads} here now.`, 'ok'); await srcReload(); } });
+}
+async function srcUndo(){
+  const id = SRC.id; let P; try { P = await api(`/api/client/${STATE.sel}/batch/${id}/sources/undo`, { method:'POST', body:{ dry:true } }); } catch(e){ toast(e.message, 'err'); return; }
+  if (!P.step){ toast(P.problems?.[0] || 'There is no step to undo.', 'err'); return; }
+  srcAsk({ title: 'Undo the last step', label: 'Undo it', problems: P.problems, lines: [`<b>${esc(P.step.text)}</b> (${esc(String(P.step.at).slice(0,10))}).`, P.does ? `Undoing it: ${esc(P.does)}. Nothing is deleted.` : ''].filter(Boolean),
+    go: async () => { const r = await api(`/api/client/${STATE.sel}/batch/${id}/sources/undo`, { method:'POST', body:{ confirm:{ n: P.step.n } } }); toast(`Undone: ${r.ads} ads here now.`, 'ok'); await srcReload(); } });
+}
+// Stories versions for a merged batch: made in the batches the images came from, under one cap, and brought back.
+async function msStories(id){
+  let P; try { P = await api(`/api/client/${STATE.sel}/batch/${id}/stories-plan`); } catch(e){ toast(e.message, 'err'); return; }
+  if (!P.ads && P.on_file){ SRC.id = id; return srcUpdate(null); }
+  if (!P.ads){ toast(P.notes?.[0] || 'Every image here that can have a Stories version has one.', 'ok'); return; }
+  const cap = Math.min(P.max_calls, Math.max(P.cap, 1)), usd = (n) => `US$${(n * (P.usd_per_image || 0.15)).toFixed(2)}`, per = P.sources.filter(s => !s.why && s.ads);
+  $('#gModal').innerHTML = `<div class="modal" onclick="if(event.target===this)$('#gModal').innerHTML=''"><div class="card" id="msCard" style="max-width:600px">
+    <h3>Make Stories versions for ${mgN(P.ads,'image')}?</h3>
+    <p class="hint" style="color:var(--text)">Each is made where its photo is — in the batch the ad came from — and brought into this batch by itself: ${per.map(s=>`${esc(s.id)} (${s.ads})`).join(', ')}. A Stories version takes a tall photo of the same people where one can be made, one image call a photo.</p>
+    <div class="summary" id="msSum"><b>${mgN(P.photos,'photo')}</b>: about ${mgN(P.photos,'image call')} (${usd(P.photos)}), <b>never more than ${cap}</b> (${usd(cap)}). The run stops at that number whatever happens, and Stop ends it at once.</div>
+    ${P.on_file?`<p class="hint">${mgN(P.on_file,'version')} made there already come${P.on_file===1?'s':''} along at no cost.</p>`:''}${(P.notes||[]).map(n=>`<div class="hint" style="margin-top:4px">· ${esc(n)}</div>`).join('')}
+    <div class="row" style="margin-top:12px"><button onclick="$('#gModal').innerHTML=''">Cancel</button><div class="spacer"></div><button class="primary" id="msGo">Yes, make them</button></div></div></div>`;
+  $('#msGo').onclick = () => { $('#gModal').innerHTML = ''; run({ kind:'merged-stories', gym:STATE.sel, batch:id, confirm:{ max_calls: cap, ads: P.ads } }, async()=>{ if (STATE.tab==='review' && STATE.batch===id) { R.data = null; openReview(id, 'ads'); } else await srcReload(); }); if ($('#srcCard') && SRC.data) { SRC.data.running = { label:'Make Stories versions' }; srcPaint(); } };
+}
+// New words for a merged batch: the batches that print them are re-rendered (free) and their ads come back.
+const MW = { id: null, was: null, plan: null, busy: false, error: null, timer: null };
+async function mwOpen(id){
+  let w = SRC.id === id && SRC.data?.words; if (!w) { try { w = (await api(`/api/client/${STATE.sel}/batch/${id}/sources`)).words; } catch(e){ toast(e.message, 'err'); return; } }
+  Object.assign(MW, { id, was: w, plan: null, busy: false, error: null });
+  $('#gModal').innerHTML = `<div class="modal" onclick="if(event.target===this)$('#gModal').innerHTML=''"><div class="card" id="mwCard" style="max-width:620px">
+    <h3>Change the words of this merged batch</h3>
+    <p class="hint">An image has its words printed on it, so each batch the images came from is re-rendered with the new words — free, no image call, a few minutes — and the ads come back here by themselves. A video's words are only the names of the campaign and the ad set.</p>
+    <label for="mwOffer">Offer</label><input id="mwOffer" value="${esc(w.offer||'')}" oninput="mwTyped()">
+    <label for="mwAud">Audience callout <span class="hint" style="margin:0">(empty = nobody in particular)</span></label><input id="mwAud" value="${esc(w.audience||'')}" oninput="mwTyped()">
+    ${(w.locations||[]).map((l,i)=>`<label for="mwArea${i}">Area${(w.locations||[]).length>1?` ${i+1}`:''} <span class="hint" style="margin:0">(one ad set; never the whole country)</span></label><input id="mwArea${i}" data-mw-area="${esc(l)}" value="${esc(l)}" oninput="mwTyped()">`).join('')}
+    <div id="mwSum" class="hint" style="margin-top:10px;min-height:38px">Change a word to see what it comes to.</div>
+    <div class="row" style="margin-top:8px"><div class="spacer"></div><button onclick="$('#gModal').innerHTML=''">Cancel</button><button class="primary" id="mwGo" disabled onclick="mwRun()">Change the words</button></div></div></div>`;
+}
+const mwBody = () => { const w = MW.was, offer = $('#mwOffer').value.trim(), aud = $('#mwAud').value.trim(), areas = {}; document.querySelectorAll('[data-mw-area]').forEach(x => { if (x.value.trim() && x.value.trim() !== x.dataset.mwArea) areas[x.dataset.mwArea] = x.value.trim(); });
+  return { ...(offer !== (w.offer||'') ? { offer } : {}), ...(aud !== (w.audience||'') ? { audience: aud } : {}), areas }; };
+function mwTyped(){ clearTimeout(MW.timer); $('#mwGo').disabled = true; MW.plan = null; MW.timer = setTimeout(mwPlan, 350); }
+async function mwPlan(){
+  if (!$('#mwCard')) return; const body = mwBody(), asked = JSON.stringify(body), box = $('#mwSum');
+  if (!Object.keys(body.areas).length && body.offer === undefined && body.audience === undefined){ box.innerHTML = 'Change a word to see what it comes to.'; return; }
+  try { const p = await api(`/api/client/${STATE.sel}/batch/${MW.id}/words-plan`, { method:'POST', body }); if (!$('#mwCard') || asked !== JSON.stringify(mwBody())) return; MW.plan = p;
+    box.innerHTML = p.ready ? `<b style="color:var(--navy)">${p.renders ? `${mgN(p.renders,'batch').replace('batchs','batches')} re-rendered (${mgN(p.images,'image')})` : 'No image to re-render'}${p.videos?` · ${mgN(p.videos,'video')} renamed`:''}</b> · free, no image call${p.renders?', a few minutes':''}.${(p.notes||[]).map(n=>`<div data-mw-note style="margin-top:4px">· ${esc(n)}</div>`).join('')}`
+      : (p.problems||[]).map(n=>`<div data-mw-problem style="color:var(--err)">${esc(n.charAt(0).toUpperCase()+n.slice(1))}.</div>`).join('');
+    $('#mwGo').disabled = !p.ready; } catch(e){ box.innerHTML = `<span style="color:var(--err)">${esc(e.message)}</span>`; }
+}
+function mwRun(){
+  const p = MW.plan, id = MW.id, words = mwBody(); if (!p || !p.ready) return; $('#gModal').innerHTML = '';
+  run({ kind:'merged-words', gym:STATE.sel, batch:id, words, confirm:{ renders: p.renders, images: p.images } }, async()=>{ if (STATE.tab==='review' && STATE.batch===id) { R.data = null; openReview(id, 'ads'); } else await srcReload(); });
+  if ($('#srcCard') && SRC.data) { SRC.data.running = { label:'Change the words' }; srcPaint(); }
 }
 // ── More ads for a merged batch (2026-11-28) ─────────────────────────────────
 // The ads of other finished batches join a merged batch: numbered on from its last ad, with your Keeps. Nothing that
@@ -2805,7 +2953,8 @@ async function aaOpen(id){
 }
 function aaPaint(){
   const bs = AA.batches.filter(b => b.ads && b.id !== AA.id), P = AA.plan, n = (k, w='ad') => `${k} ${w}${k===1?'':'s'}`;
-  const row = (b) => { const ok = mgCan(b), r = b.review||{}, why = b.published ? 'on Facebook already' : b.imported === 'merged' ? 'a merged batch itself' : b.running ? 'being made right now' : '';
+  const aaCan = (b) => b.ads && !b.published && b.imported !== 'merged' && !b.running;
+  const row = (b) => { const ok = aaCan(b), r = b.review||{}, why = b.published ? 'on Facebook already' : b.imported === 'merged' ? 'a merged batch itself' : b.running ? 'being made right now' : '';
     return `<label class="mgrow" data-aa="${esc(b.id)}" style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-weight:400;color:var(--text);${ok?'':'opacity:.55'}">
       <input type="checkbox" style="width:auto;margin:0" ${AA.picked.has(b.id)?'checked':''} ${ok?'':'disabled'} onchange="aaTick('${esc(b.id)}', this.checked)">
       ${b.thumb?`<img src="${esc(b.thumb)}" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:cover">`:''}
@@ -3930,6 +4079,7 @@ async function viewPublish(v, seq=VIEW_SEQ){
   if (PB.id !== STATE.batch || PB.gym !== STATE.sel || !PB.data){
     v.innerHTML = `<h1>Publish Ads</h1><p class="sub">Loading ${esc(STATE.batch)}…</p>`;
     PB.gym = STATE.sel; PB.id = STATE.batch; PB.data = null; PB.error = null; PB.link = null; PB.estimates = {};
+    SRC.stale = true;
     try { PB.data = await api(`/api/client/${STATE.sel}/batch/${STATE.batch}/publish`); PB.settings = PB.data.settings || {}; const ra = PB.data.published?.campaign?.id ? await api(`/api/client/${STATE.sel}/batch/${STATE.batch}/results`).catch(()=>({})) : {}; PB.results = ra.results || null; PB.texts = ra.texts || []; }
     catch(e){ if (seq !== VIEW_SEQ) return; v.innerHTML = `<h1>Publish Ads</h1><div class="msg err">${esc(e.message)}</div><p><button onclick="go('exports')">Back</button></p>`; return; }
     if (seq !== VIEW_SEQ) return;
@@ -3978,6 +4128,7 @@ function paintPublish(v){
   </div><div class="hint" style="margin-top:8px">Objective ${esc(P.campaign.objective)} · ${money(P.budget.per_day_total,cur)} a day in all · Advantage+ audience never on · every enhancement opted out</div></div>
   <h2 style="margin:18px 0 8px">Ad sets · one per location callout</h2>
   ${P.adsets.map(adsetCard).join('')}
+  ${PB.data.merged ? '<div class="card" id="srcCard"></div>' : ''}
   <div class="card"><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">Ads · ${P.counts.ads} kept, ${P.counts.with_story} with a Stories version${P.counts.videos?`, ${P.counts.videos} video${P.counts.videos===1?'':'s'}`:''}</h3><div class="spacer"></div>${PB.data.merged?`<button class="sm" id="pbAddAds" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves${PB.data.merged.on_meta?', and only the new ads are made on Facebook':''}." onclick="aaOpen('${esc(PB.id)}')">Add ads from another batch…</button>`:''}<button class="sm" id="pbZip" title="Every kept ad's feed image and its 9:16, one folder per ad set, named to pair in Ads Manager" onclick="location.href='/api/client/${esc(PB.gym)}/batch/${esc(PB.id)}/images.zip'">Download images (zip)</button></div><p class="hint">Each ad carries its feed image and its 9:16 for Stories and Reels (one creative, two images by placement).${P.counts.videos?' <span id="pbVideoHint">A video ad is uploaded to the ad account when you create, with its first frame as the cover and the same copy and form as the rest; one 9:16 video runs on every placement.</span>':''} Building the ads by hand in Ads Manager? Download images gives every kept ad's files, one folder per ad set.</p>
     ${P.adsets.map(a=>`<div class="hint" style="margin:8px 0 4px"><b>${esc(a.callout)}</b> · ${a.ads.length}</div><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start">${P.ads.filter(x=>x.adset===a.callout).map(adRow).join('')}</div>`).join('')}</div>
   ${copyCard(D, P, sw)}
@@ -3995,6 +4146,7 @@ function paintPublish(v){
     <button class="primary" onclick="pbCreateConfirm()" ${P.ready&&!PB.busy&&!(STATE.run&&!STATE.run.done)?'':'disabled'}>${D.published?.ads&&Object.keys(D.published.ads).length?'Continue creating on Facebook':'Create on Facebook, paused'}</button></div></div>
   <div id="runbox"></div><div id="bModal"></div>`;
   renderRunBox();
+  if (PB.data.merged) { if (SRC.id === PB.id && SRC.data) srcPaint(); if (SRC.id !== PB.id || !SRC.data || SRC.stale) { SRC.stale = false; srcLoad(PB.id); } }
 }
 /** The campaign's copy: drafts to keep or exclude, the owner's own, how many text options each ad carries. */
 function copyCard(D, P, sw){

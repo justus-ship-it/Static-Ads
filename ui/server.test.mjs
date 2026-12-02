@@ -4833,7 +4833,7 @@ test("U72 merging batches through the panel (2026-11-22, the owner: \"merge thes
     assert.deepEqual([of(merged).imported, of(merged).merged_from, of(merged).ads, of("u72-images").merged_into, of("u72-videos").merged_into, of("u72-images").ads], ["merged", ids, 3, merged, merged, 3]);
     // A merged batch is never run; a batch that went into it is not published by itself; the merged one is published as any batch.
     let r = await call("/api/run", { method: "POST", body: { kind: "batch", gym: GYM, batch: merged, confirm: {} } });
-    assert.equal(r.status, 409); assert.match((await r.json()).error, /other batches merged into one, as they are: there is nothing to make or run again/);
+    assert.equal(r.status, 409); assert.match((await r.json()).error, /other batches merged into one, as they are: there is nothing to generate or run here/);
     r = await call("/api/run", { method: "POST", body: { kind: "batch-publish", gym: GYM, batch: "u72-images", confirm: {} } });
     assert.equal(r.status, 409); assert.match((await r.json()).error, new RegExp(`this batch was merged into ${merged}: publish that one`));
     const pub = await call(`/api/client/${GYM}/batch/${merged}/publish`);
@@ -4865,7 +4865,7 @@ test("U72 merging batches through the panel (2026-11-22, the owner: \"merge thes
     assert.ok(existsSync(join(outs, merged, "batch.json")));
     // Pick Ads says what the batch is, and offers nothing to run.
     await open(`review/${merged}`, "!!document.querySelector('#rvImported')");
-    assert.match(await ev("document.querySelector('#rvImported').textContent"), /Merged from other batches, as they are: each ad came with its Stories version\. To change an ad, change it in the batch it came from and merge again\./);
+    assert.match(await ev("document.querySelector('#rvImported').textContent"), /Merged from other batches, as they are\. Stories versions and new words are made in the batch each ad came from and brought back here\./);
   } finally { clean(); const disc = join(outs, "_discarded"); if (existsSync(disc)) for (const x of readdirSyncU72(disc)) if (/u72|-merged/.test(x)) rmSync(join(disc, x), { recursive: true, force: true }); }
 });
 
@@ -5591,4 +5591,125 @@ test("U84 half workout, half studio portraits by default (2026-12-02): a gym tha
     assert.deepEqual(await ev("(async()=>{ B.draft.mix_follow = true; bSet('generated', 10); bSet('direction_words', 'older couples training together'); await new Promise(r=>setTimeout(r, 60)); const b = briefFromDraft(); return [b.format, 'mix' in b, /one kind of photograph/.test(document.querySelector('#bMixNote').textContent)]; })()"), ["workout", false, true]);
     await ev("B.draft = null; B.touched = false; true");
   } finally { writeFileSync(pf, before); writeFileSync(sp, scenesBefore); rmSync(old, { recursive: true, force: true }); }
+});
+
+test("U85 merging with complete freedom (2026-12-02): any batches are ticked — with a merged batch among them the others join it, and what that comes to is said first with the total the confirmation names; a batch's kept ads only, and single ads left out, are the owner's choices; the lists have tick boxes and a bar to merge from; a merged batch's Sources card says what each batch it came from has that is new, with Update, Remove and Undo each behind a confirmation that is still true; its Stories versions and its words are asked for there, with what they come to and nothing run until confirmed", { timeout: 240000 }, async () => {
+  const g = join(brands, GYM), outs = join(g, "outputs");
+  const { readdirSync: ls } = await import("node:fs");
+  const PNGB = Buffer.from([0x89, 0x50, 0x4e, 0x47, 8, 5, 8, 5]);
+  const put = (rel, bytes = PNGB) => { const f = join(g, rel); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, bytes); };
+  const json = (rel, o) => put(rel, Buffer.from(JSON.stringify(o, null, 2)));
+  const clean = () => { for (const d of ["batches", "outputs", join("outputs", "_discarded")]) for (const id of existsSync(join(g, d)) ? ls(join(g, d)).filter((x) => /u85/.test(x)) : []) rmSync(join(g, d, id), { recursive: true, force: true }); };
+  const images = (id, n, { keep = [], exclude = [], stories = true } = {}) => {
+    const ads = Array.from({ length: n }, (_, i) => { const c = `c0${i + 1}`, folder = `${101 + i}-${c}-bishan-${id}`, file = `${folder}/4x5/${c}_4x5_v1.png`; put(`outputs/${id}/${file}`, Buffer.from(`png ${id} ${i}`)); if (stories) put(`outputs/${id}/${folder}/9x16/${c}_9x16_v1.png`);
+      return { folder, file, candidate: c, location: "BISHAN", location_index: 0, photos: ["g01"], photo_files: ["g01.jpg"], treatment: "t1-bottom-stack", style: "s1", palette: "navy", ratio: "4x5", format: "workout", crop: [[0.5, 0.5]], words: { location: "BISHAN", audience: null, offer: "U85 Reset", free: false }, replaced: null }; });
+    json(`batches/${id}/brief.json`, { batch_id: id, offer: "U85 Reset", locations: ["BISHAN"], audience: null, generated: 1 });
+    json(`outputs/${id}/batch.json`, { batch_id: id, made: "2026-11-27T01:00:00Z", ratio: "4x5", look: "reference", photos: [], ads, failed: [] });
+    json(`outputs/${id}/stories.json`, { batch_id: id, ads: stories ? ads.map((a) => ({ folder: a.folder, file: `${a.folder}/9x16/${a.candidate}_9x16_v1.png` })) : [], failed: [], left_out: [] });
+    json(`outputs/${id}/review.json`, { ads: { ...Object.fromEntries(keep.map((i) => [ads[i].folder, "keep"])), ...Object.fromEntries(exclude.map((i) => [ads[i].folder, "exclude"])) }, photos: {} });
+    return ads;
+  };
+  const M = async (body) => { const r = await call(`/api/client/${GYM}/batches/merge`, { method: "POST", body }); return [r.status, await r.json()]; };
+  const S = async (id, what, body) => { const r = await call(`/api/client/${GYM}/batch/${id}/${what}`, body ? { method: "POST", body } : {}); return [r.status, await r.json()]; };
+  const { cdp, sessionId } = browser;
+  const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || "page error"); return result.value; };
+  const until = async (ready) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(ready), `never: ${ready}`); };
+  const open = async (hash, ready) => { const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u85${Math.random()}#/${GYM}/${hash}` }, sessionId); await loaded; await until(ready); };
+  try {
+    clean();
+    const A = images("u85-a", 3, { keep: [0], exclude: [2] }), Bb = images("u85-b", 2, { stories: false }); images("u85-c", 2, { keep: [0, 1] });
+    const vf = "101-v01-bishan-real-video", vb = `${vf}/9x16/v01_9x16_v1`; put(`outputs/u85-v/${vb}.mp4`, Buffer.from("mp4 bytes u85")); put(`outputs/u85-v/${vb}.jpg`);
+    json("batches/u85-v/brief.json", { batch_id: "u85-v", offer: "U85 Reset", locations: ["BISHAN"], audience: null, generated: 0, real: [], imported: "real-footage" });
+    json("outputs/u85-v/batch.json", { batch_id: "u85-v", made: "2026-11-19T01:00:00Z", imported: "real-footage", ratio: "4x5", photos: [], videos: { real: 1 }, ads: [{ folder: vf, file: `${vb}.jpg`, video_file: `${vb}.mp4`, candidate: "v01", location: "BISHAN", location_index: 0, photos: [], photo_files: [], treatment: "video-real", style: "video", palette: null, ratio: "9x16", format: "presenter-video", video: { kind: "real", title: "One", seconds: 30, words: [], notes: [] }, crop: [], words: { location: "BISHAN", audience: null, offer: "U85 Reset", free: false }, replaced: null }], failed: [] });
+    // No merged batch among them: a new one. The picker's list has an address for every ad; the confirmation names the total.
+    let [st, p] = await M({ sources: ["u85-a", "u85-v"], dry: true });
+    assert.deepEqual([st, p.mode, p.ready, p.total, p.areas, p.list.map((l) => l.url)], [200, "new", true, 3, [{ area: "BISHAN", have: 0, adds: 3, after: 3 }], [`/files/brands/${GYM}/outputs/u85-a/${A[0].file}`, `/files/brands/${GYM}/outputs/u85-a/${A[1].file}`, `/files/brands/${GYM}/outputs/u85-v/${vb}.jpg`]]);
+    [st, p] = await M({ sources: ["u85-a", "u85-v"], take: { "u85-a": "kept" }, dry: true });
+    assert.deepEqual([p.total, p.sources[0].left.unpicked, p.sources[0].take], [2, 1, "kept"], "a batch's kept ads only: the one not looked at stays behind");
+    [st, p] = await M({ sources: ["u85-a", "u85-v"], confirm: { total: 2 } }); assert.equal(st, 409);
+    [st, p] = await M({ sources: ["u85-a", "u85-v"], confirm: { total: 3 } });
+    assert.deepEqual([st, p.mode, p.ads], [200, "new", 3]); const id = p.batch_id;
+    // A merged batch among them: the others join it. One ad left out; the total confirmed is the total now.
+    [st, p] = await M({ sources: [id, "u85-b"], dry: true });
+    assert.deepEqual([st, p.mode, p.target, p.adds, p.total, p.no_story, p.areas], [200, "join", id, 2, 5, 2, [{ area: "BISHAN", have: 3, adds: 2, after: 5 }]]);
+    [st, p] = await M({ sources: [id, "u85-b"], leave: [`u85-b/${Bb[1].folder}`], confirm: { total: 5 } }); assert.equal(st, 409);
+    [st, p] = await M({ sources: [id, "u85-b"], confirm: { total: 5 } });
+    assert.deepEqual([st, p.mode, p.target, p.adds, p.ads], [200, "join", id, 2, 5]);
+    assert.equal(JSON.parse(readFileSync(join(g, "batches", "u85-b", "brief.json"), "utf-8")).merged_into, id);
+    // The sources: nothing new yet; two images with no Stories version; the last step is the add.
+    [st, p] = await S(id, "sources");
+    assert.deepEqual([st, p.changes, p.sources.map((r) => [r.id, r.here, r.fresh, r.stories, r.changed]), p.stories.ads, p.stories.cap, p.undo.step.kind, p.words], [200, 0, [["u85-a", 2, 0, 0, 0], ["u85-v", 1, 0, 0, 0], ["u85-b", 2, 0, 0, 0]], 2, 2, "add", { offer: "U85 Reset", audience: null, locations: ["BISHAN"] }]);
+    assert.equal((await S("u85-a", "sources"))[0], 409, "only a merged batch has sources");
+    // An ad kept in a source since: Update brings it, behind a confirmation that is still true.
+    json("outputs/u85-a/review.json", { ads: { [A[0].folder]: "keep", [A[2].folder]: "keep" }, photos: {} });
+    [st, p] = await S(id, "sources/update", { dry: true }); assert.deepEqual([st, p.changes, p.fresh], [200, 1, 1]);
+    assert.equal((await S(id, "sources/update", { confirm: { changes: 2 } }))[0], 409);
+    [st, p] = await S(id, "sources/update", { confirm: { changes: 1 } }); assert.deepEqual([st, p.added.length, p.ads], [200, 1, 6]);
+    assert.equal((await S(id, "sources/update", { confirm: { changes: 0 } }))[0], 409, "nothing left to bring");
+    // Remove a source, and undo it.
+    [st, p] = await S(id, "sources/remove", { source: "u85-v", dry: true }); assert.deepEqual([st, p.ready, p.ads, p.left], [200, true, 1, 5]);
+    assert.equal((await S(id, "sources/remove", { source: "u85-v", confirm: { ads: 2 } }))[0], 409);
+    [st, p] = await S(id, "sources/remove", { source: "u85-v", confirm: { ads: 1 } }); assert.deepEqual([st, p.ads], [200, 5]);
+    [st, p] = await S(id, "sources/undo", { dry: true }); assert.deepEqual([st, p.ready, p.step.kind, p.does], [200, true, "remove", "the 1 ad taken out come back, with your picks"]);
+    assert.equal((await S(id, "sources/undo", { confirm: { n: 99 } }))[0], 409);
+    [st, p] = await S(id, "sources/undo", { confirm: { n: p.step.n } }); assert.deepEqual([st, p.ads], [200, 6]);
+    // Stories versions and words: what each comes to, and a run only on a confirmation that is still true.
+    [st, p] = await S(id, "stories-plan"); assert.deepEqual([st, p.ready, p.ads, p.photos, p.cap, p.sources.map((s) => [s.id, s.ads])], [200, true, 2, 1, 2, [["u85-b", 2]]]);
+    const R = async (body) => { const r = await call("/api/run", { method: "POST", body }); return [r.status, (await r.json()).error || ""]; };
+    assert.deepEqual(await R({ kind: "merged-stories", gym: GYM, batch: id, confirm: { max_calls: 2, ads: 3 } }), [409, "the images to make Stories versions for are not what was confirmed (2 now): read it again and confirm"]);
+    assert.deepEqual(await R({ kind: "merged-stories", gym: GYM, batch: "u85-a", confirm: { max_calls: 2, ads: 2 } }), [409, "that is for a merged batch, and this is not one"]);
+    [st, p] = await S(id, "words-plan", { offer: "U85 New Reset" });
+    assert.deepEqual([st, p.ready, p.renders, p.images, p.videos, p.sources.map((s) => [s.id, s.how])], [200, true, 2, 5, 1, [["u85-a", "render"], ["u85-v", "videos"], ["u85-b", "render"]]]);
+    [st, p] = await S(id, "words-plan", { areas: { BISHAN: "Singapore" } }); assert.equal(p.ready, false); assert.match(p.problems.join(" "), /whole country|country/i);
+    assert.deepEqual(await R({ kind: "merged-words", gym: GYM, batch: id, words: { offer: "U85 New Reset" }, confirm: { renders: 9, images: 5 } }), [409, "what changing the words comes to is not what was confirmed: read it again and confirm"]);
+    assert.equal(JSON.parse(readFileSync(join(g, "batches", "u85-a", "brief.json"), "utf-8")).offer, "U85 Reset", "nothing is changed by a refusal");
+    // The page. Tick boxes on the list and the bar; the dialog with a merged batch among the ticked.
+    await open("exports", "!!document.querySelector('#mgOpen') && !!document.querySelector('[data-mgsel=\"u85-c\"]')");
+    await ev(`document.querySelector('[data-mgsel="u85-c"]').click(); true`);
+    assert.deepEqual(await ev("[document.querySelector('#mgBarN').textContent, document.querySelector('#mgBarGo').disabled]"), ["1 batch selected", true]);
+    await ev(`document.querySelector('[data-mgsel="${id}"]').click(); true`);
+    assert.deepEqual(await ev("[document.querySelector('#mgBarN').textContent, document.querySelector('#mgBarGo').disabled]"), ["2 batches selected", false]);
+    await ev("document.querySelector('#mgBarGo').click(); true");
+    await until("/2 ads join/.test(document.querySelector('#mgSum')?.textContent || '') && !document.querySelector('#mgGo').disabled");
+    assert.deepEqual(await ev("[document.querySelector('#mgGo').textContent, !!document.querySelector('[data-mg-target]'), document.querySelector('[data-mg-area=\"BISHAN\"]').textContent, !!document.querySelector('[data-mg-fix]')]"), ["Add 2 ads: 8 in the batch", true, "BISHAN (6 + 2 = 8)", false]);
+    // Leave one ad out by its tile: the numbers follow.
+    await ev("document.querySelector('#mgPick').click(); true"); await until("document.querySelectorAll('[data-mg-tile]').length === 2");
+    await ev("document.querySelectorAll('[data-mg-tile]')[1].click(); true");
+    await until("document.querySelector('#mgGo')?.textContent === 'Add 1 ad: 7 in the batch'");
+    assert.match(await ev("document.querySelector('#mgSum').textContent"), /1 left out by you/);
+    await ev("document.querySelector('#mgGo').click(); true");
+    // The merged batch's Publish Ads screen opens with its Sources card.
+    await until("STATE.tab === 'publish' && document.querySelectorAll('#srcCard [data-src]').length === 4");
+    assert.equal(await ev("!!document.querySelector('#mgBar')"), false, "the bar is gone once the merge is made");
+    assert.deepEqual(await ev("[...document.querySelectorAll('#srcCard [data-src-state]')].map(x => x.textContent.trim())"), ["Up to date", "Up to date", "Up to date", "Up to date"]);
+    assert.match(await ev("document.querySelector('#srcStories').textContent"), /2 images have none/);
+    assert.match(await ev("document.querySelector('#srcLast').textContent"), /1 ad added from u85-c/);
+    // Stories versions: what it comes to, no number to set, nothing run until confirmed.
+    await ev("document.querySelector('#srcStoriesGo').click(); true"); await until("!!document.querySelector('#msCard')");
+    assert.match(await ev("document.querySelector('#msCard').textContent.replace(/\\s+/g, ' ')"), /Make Stories versions for 2 images\?.*u85-b \(2\).*1 photo: about 1 image call \(US\$0\.15\), never more than 2 \(US\$0\.30\)/);
+    assert.equal(await ev("!!document.querySelector('#msCard input')"), false);
+    await ev("document.querySelector('#gModal').innerHTML = ''; true");
+    // An ad the owner left out is never offered again by Update; Remove and Undo are each behind a confirmation.
+    assert.match(await ev("document.querySelector('[data-src=\"u85-c\"]').textContent"), /1 ad here.*1 left out by you/);
+    assert.deepEqual(await ev("[document.querySelector('[data-src=\"u85-c\"] [data-src-state]').textContent.trim(), !!document.querySelector('[data-src-update=\"u85-c\"]')]"), ["Up to date", false]);
+    await ev("srcRemove('u85-c'); true"); await until("!!document.querySelector('#srcAskGo')");
+    assert.match(await ev("document.querySelector('#srcAsk').textContent"), /1 ad leave this batch.*6 stay/);
+    await ev("document.querySelector('#srcAskGo').click(); true");
+    await until("document.querySelectorAll('#srcCard [data-src]').length === 3 && /1 ad from u85-c taken out/.test(document.querySelector('#srcLast')?.textContent || '')");
+    await ev("document.querySelector('#srcUndo').click(); true"); await until("!!document.querySelector('#srcAskGo')");
+    await ev("document.querySelector('#srcAskGo').click(); true");
+    await until("document.querySelectorAll('#srcCard [data-src]').length === 4");
+    // New words: what it comes to as it is typed; the whole country is refused where it is typed.
+    await ev("document.querySelector('#srcWordsGo').click(); true"); await until("!!document.querySelector('#mwCard')");
+    await ev("document.querySelector('#mwOffer').value = 'U85 New Reset'; mwTyped(); true");
+    await until("!document.querySelector('#mwGo').disabled");
+    assert.match(await ev("document.querySelector('#mwSum').textContent"), /3 batches re-rendered \(6 images\) · 1 video renamed · free, no image call, a few minutes/);
+    await ev("document.querySelector('[data-mw-area]').value = 'Singapore'; mwTyped(); true");
+    await until("!!document.querySelector('[data-mw-problem]')");
+    assert.equal(await ev("document.querySelector('#mwGo').disabled"), true);
+    await ev("document.querySelector('#gModal').innerHTML = ''; true");
+    // Pick Ads on a merged batch offers both from there too.
+    await open(`review/${id}`, "!!document.querySelector('#rvImported')");
+    assert.deepEqual(await ev("[!!document.querySelector('#rvMsStories'), !!document.querySelector('#rvMwWords')]"), [true, true]);
+  } finally { clean(); }
 });

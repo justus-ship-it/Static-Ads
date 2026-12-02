@@ -62,10 +62,19 @@ import { liveEntries, sendToLibrary, LIBRARY_DIR as COPY_LIBRARY, readLibrary as
 import { isRetargeting, readPresets, livePresets, importPresets, renamePreset, retirePreset, restorePreset, addPreset, rankPresets, specProblems, summarise, normaliseSpec } from "../skills/references/meta-targeting.mjs";
 import { FOOTAGE_NO_RUN, setFootageWords } from "../skills/references/footage-video.mjs";
 import { TARGETING_KINDS, takeTargeting, acknowledge as acknowledgeTargeting } from "../skills/references/targeting-drift.mjs";
-import { MERGED, MERGED_NO_RUN, mergePlan, mergeBatches, mergedInto, addPlan, addToMerged, planView as mergeView } from "../skills/references/merge-batches.mjs";
+import { MERGED, MERGED_NO_RUN, mergedInto, addPlan, addToMerged, planView as mergeView, mergeAnyPlan, mergeAny, sourcesView, updatePlan, updateSources, removePlan, removeSource, undoPlan, undoLast, storiesPlan, wordsPlan } from "../skills/references/merge-batches.mjs";
 import { correctName as correctTestimonialName, testimonialsView, testimonialAds, readTestimonials, draftTestimonialCopy, readReadings as readTestimonialReadings, USD_PER_VIDEO as TESTIMONIAL_USD, PER_VIDEO as TESTIMONIAL_COPIES } from "../skills/references/testimonial-video.mjs";
 /** Why a batch added or merged as it is cannot be run. */
 const noRunWhy = (brief) => (brief?.imported === MERGED ? MERGED_NO_RUN : FOOTAGE_NO_RUN);
+/** New words for a merged batch, as the page sends them: { offer?, audience? ("" = nobody in particular), areas? { old: new } } → the same, checked for shape. */
+function wordsFrom(body) {
+  const one = (v) => typeof v === "string" && !/[\r\n]/.test(v) && v.length <= 200, out = {};
+  if (body.offer != null) { if (!one(body.offer) || !body.offer.trim()) return { error: "the offer is one line of text" }; out.offer = body.offer.trim(); }
+  if (body.audience !== undefined) { if (body.audience !== null && !one(body.audience)) return { error: "the audience is one line of text" }; out.audience = (body.audience || "").trim(); }
+  const areas = {};
+  for (const [a, b] of Object.entries(body.areas && typeof body.areas === "object" ? body.areas : {})) { if (!one(a) || !one(b) || !b.trim() || a.includes("=") || b.includes("=")) return { error: "an area is one line of text" }; if (a.trim() !== b.trim()) areas[a.trim()] = b.trim(); }
+  return { ...out, areas };
+}
 import { cutShoot, listCuts, hasWhisper } from "../skills/references/footage-cut.mjs";
 import { effectsView, setEffect } from "../skills/references/footage-effects.mjs";
 import { addFootageBatch, holdVideo, heldVideos, dropHeld, addHeld, HELD_DIR, HELD_LIMITS, FOOTAGE_LIMITS, FOOTAGE_KINDS } from "../skills/references/footage-video.mjs";
@@ -85,6 +94,7 @@ const SWIPE = join(REPO_ROOT, "swipe");
 const BATCH_SCRIPT = join(REPO_ROOT, "skills", "references", "plan-offer-batch.mjs");
 const IMPORT_SCRIPT = join(REPO_ROOT, "skills", "references", "import-gym.mjs");
 const STORIES_SCRIPT = join(REPO_ROOT, "skills", "references", "make-stories.mjs");
+const MERGE_SCRIPT = join(REPO_ROOT, "skills", "references", "merge-batches.mjs");
 const REFRESH_SCRIPT = join(REPO_ROOT, "skills", "references", "refresh-scenes.mjs");
 const CLEAN_SCRIPT = join(REPO_ROOT, "skills", "references", "clean-photo.mjs");
 import { syncMusic, adoptMusic, switchTrack as switchMusic, setStart as setMusicStart, musicDir as musicFolder, CLIP as MUSIC_CLIP, setPick as setMusicPick, musicFor, layMusic } from "../skills/references/video-music.mjs";
@@ -214,6 +224,10 @@ const RUNNABLE = {
   // Another lead form on the ads already on Facebook, in place (2026-11-27): each ad keeps its id and its status and is
   // given the same creative with the campaign's form. The confirmation names the form and the ads as the files say now.
   "batch-form-swap": { label: "Change the form on the ads on Facebook", needsBrief: true, spends: "form-swap", argv: ({ gym, batch, confirm }) => [PUBLISH_SCRIPT, "--gym", gym, "--brand-dir", brandDir(gym), "--batch", batch, "--swap-form", ...(confirm.only ? ["--only", confirm.only.join(",")] : [])] },
+  // From inside a merged batch (2026-12-02; merge-batches.mjs): Stories versions are made in the batches the images came
+  // from, under one confirmed cap, and brought back; new words re-render those batches (free) and bring the ads back.
+  "merged-stories": { label: "Make Stories versions (in the batches the ads came from)", needsBrief: true, spends: "merged-stories", argv: ({ gym, batch, confirm }) => [MERGE_SCRIPT, "--brand-dir", brandDir(gym), "--stories", batch, "--max-calls", String(confirm.max_calls)] },
+  "merged-words": { label: "Change the words (re-render the batches the ads came from)", needsBrief: true, spends: "merged-words", argv: ({ gym, batch, words }) => [MERGE_SCRIPT, "--brand-dir", brandDir(gym), "--words", batch, ...(words.offer != null ? ["--offer", words.offer] : []), ...(words.audience === undefined ? [] : words.audience ? ["--audience", words.audience] : ["--no-audience"]), ...Object.entries(words.areas || {}).flatMap(([a, b]) => ["--area", `${a}=${b}`])] },
   "batch-stories-rerender": { label: "Re-render Stories versions (free)", needsBrief: true, argv: ({ gym, batch }) => [STORIES_SCRIPT, "--brand-dir", brandDir(gym), "--batch", batch, "--render-only"] },
   // A scene refresh (text calls only): the audience, the count and the direction — words and/or an
   // uploaded reference image — each checked for shape before it becomes an argument.
@@ -781,7 +795,7 @@ function listBatches(gym) {
       // For the campaign cards: the first ad as a thumbnail, whether picks and Stories exist.
       thumb: batch?.ads?.[0] ? `/files/brands/${gym}/outputs/${id}/${batch.ads[0].file}` : null,
       selected: existsSync(join(out, "selections.json")),
-      stories: (() => { const s = readJsonFile(join(out, "stories.json")); return s ? s.ads.length : 0; })(),
+      stories: brief.imported === MERGED ? (batch?.ads || []).filter((a) => a.story_file && existsSync(join(out, a.story_file))).length : (() => { const s = readJsonFile(join(out, "stories.json")); return s ? s.ads.length : 0; })(),
       directed: !!brief.direction,
       published: (() => { const r = readJsonFile(join(out, "publish.json")), x = readJsonFile(join(out, "results.json")); return r?.campaign?.id ? { ads: Object.keys(r.ads || {}).length, done: !!r.done, at: r.runs?.[r.runs.length - 1]?.started || r.started || null, status: x?.campaign?.words || "paused", leads: x?.campaign?.all_time?.leads ?? null, spend: x?.campaign?.all_time?.spend ?? null, cost_per_lead: x?.campaign?.all_time?.cost_per_lead ?? null, pulled: x?.pulled || null } : null; })(),
       review: batch ? (() => { const c = reviewState(gym, id).counts; return { kept: c.kept, excluded: c.excluded, unreviewed: c.unreviewed }; })() : null,
@@ -1141,7 +1155,7 @@ async function renderPreview(gym, { offer, location, audience, photos, look = nu
 const runs = new Map(); // id -> { lines:[], done:bool, code:null, clients:Set, gym, batch }
 /** The run working on a batch right now, if any. */
 function activeRun(gym, batch) {
-  for (const r of runs.values()) if (!r.done && r.gym === gym && r.batch === batch) return { id: r.id, kind: r.kind, label: r.label };
+  for (const r of runs.values()) if (!r.done && r.gym === gym && (r.batch === batch || (r.also || []).includes(batch))) return { id: r.id, kind: r.kind, label: r.label };
   return null;
 }
 
@@ -1326,7 +1340,7 @@ function startRun(kind, params, hooks = {}) {
   if (!spec) throw new Error(`unknown command "${kind}"`);
   const args = spec.argv(params);
   const id = `${kind}-${Date.now().toString(36)}`;
-  const run = { id, kind, label: spec.label, lines: [], done: false, code: null, clients: new Set(), gym: params.gym || null, batch: params.batch || null, shoot: params.shoot || null };
+  const run = { id, kind, label: spec.label, lines: [], done: false, code: null, clients: new Set(), gym: params.gym || null, batch: params.batch || null, shoot: params.shoot || null, also: Array.isArray(params.also) ? params.also : null };
   runs.set(id, run);
 
   const push = (text, stream) => {
@@ -1350,6 +1364,8 @@ function startRun(kind, params, hooks = {}) {
       const out = outDirOf(run.gym, run.batch);
       try { if (existsSync(join(out, "review.json")) || existsSync(join(out, "selections.json"))) savePicks(run.gym, run.batch, {}); } catch (e) { push(`picks not refreshed: ${e.message}`, "err"); }
     }
+    // A run from inside a merged batch worked in the batches its ads came from: every picks file it touched is written again, finished or stopped.
+    if (["merged-stories", "merged-words"].includes(kind) && run.gym && run.batch) for (const b of [run.batch, ...(run.also || [])]) { try { const o = outDirOf(run.gym, b); if (existsSync(join(o, "batch.json")) && (existsSync(join(o, "review.json")) || existsSync(join(o, "selections.json")))) savePicks(run.gym, b, {}); } catch (e) { push(`picks of ${b} not refreshed: ${e.message}`, "err"); } }
     const stopped = !!run.stopping && code !== 0;
     if (stopped && run.gym && run.batch && ["batch", "batch-rerender"].includes(kind)) { try { markStopped(run.gym, run.batch); } catch (e) { push(`the batch was not marked stopped: ${e.message}`, "err"); } }
     run.done = true;
@@ -2644,7 +2660,7 @@ const server = createServer(async (req, res) => {
         if (rid && req.method === "PUT") { const { note, retired } = await readBody(req); return view({ ref: editCopyRef(dir, decodeURIComponent(rid), { note, retired }) }); }
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
-    const rv = p.match(/^\/api\/client\/([^/]+)\/batch\/([^/]+)\/(progress|review|picks|publish|results|results\/pull|drift\/take|upload-check|video\/take|video\/music|grow|add-ads|footage-words|testimonials|testimonials\/read|testimonials\/draft|testimonials\/name)$/);
+    const rv = p.match(/^\/api\/client\/([^/]+)\/batch\/([^/]+)\/(progress|review|picks|publish|results|results\/pull|drift\/take|upload-check|video\/take|video\/music|grow|add-ads|sources|sources\/update|sources\/remove|sources\/undo|stories-plan|words-plan|footage-words|testimonials|testimonials\/read|testimonials\/draft|testimonials\/name)$/);
     if (rv) {
       const [, gym, id, what] = rv;
       if (!okSlug(gym) || !existsSync(brandDir(gym))) return json(res, 400, { error: "bad gym" });
@@ -2816,6 +2832,53 @@ const server = createServer(async (req, res) => {
         const { dir: _d, ...said } = made;
         return json(res, 200, { ok: true, ...said });
       }
+      // A merged batch and the batches its ads came from (2026-12-02; merge-batches.mjs). GET /sources — each source with
+      // what Update would bring, the steps so far, what Undo would do. POST /sources/update { sources?, dry } |
+      // { confirm: { changes } } · /sources/remove { source, dry } | { confirm: { ads } } · /sources/undo { dry } |
+      // { confirm: { n } } — each done only when what was confirmed is what is true now. GET /stories-plan and POST
+      // /words-plan { offer, audience, areas } say what the two runs (merged-stories, merged-words) would do; nothing written.
+      if (["sources", "sources/update", "sources/remove", "sources/undo", "stories-plan", "words-plan"].includes(what)) {
+        const dir = brandDir(gym), brief = readJsonFile(briefPath(gym, id));
+        if (!brief) return json(res, 404, { error: "no such batch" });
+        if (brief.imported !== MERGED) return json(res, 409, { error: "that is for a merged batch, and this is not one" });
+        const from = () => [...new Set((readJsonFile(join(dir, "outputs", id, "batch.json"))?.ads || []).map((a) => a.merged?.batch).filter(Boolean))];
+        const busy = (list) => { const b = [id, ...list].filter((x) => activeRun(gym, x) || orphanBatch(gym, x)); return b.length ? `${b.join(", ")} ${b.length === 1 ? "has" : "have"} a run going right now: wait for it to end, or stop it` : null; };
+        const guard = (plan, list) => { const why = busy(list); if (why) { plan.problems = [...(plan.problems || []), why]; plan.ready = false; } return plan; };
+        try {
+          if (what === "sources" && req.method === "GET") { const v = sourcesView({ brandDir: dir, batchId: id }), st = storiesPlan({ brandDir: dir, batchId: id }); return json(res, 200, { ...v, running: activeRun(gym, id), stories: { ads: st.ads, photos: st.photos, on_file: st.on_file, stuck: st.stuck, cap: st.cap }, words: { offer: brief.offer, audience: brief.audience ?? null, locations: brief.locations || [] } }); }
+          if (what === "stories-plan" && req.method === "GET") return json(res, 200, { ...storiesPlan({ brandDir: dir, batchId: id }), max_calls: MAX_CALLS_CAP, usd_per_image: VIDEO_USD_PER_IMAGE });
+          if (req.method !== "POST") return json(res, 405, { error: "POST" });
+          const body = await readBody(req);
+          if (what === "words-plan") { const w = wordsFrom(body); if (w.error) return json(res, 400, { error: w.error }); return json(res, 200, mergeView(guard(wordsPlan({ brandDir: dir, batchId: id, ...w, check: validateInputs }), from()))); }
+          if (what === "sources/update") {
+            const sources = Array.isArray(body.sources) ? [...new Set(body.sources.map(String))].filter(okSlug) : null, plan = guard(updatePlan({ brandDir: dir, batchId: id, sources }), sources || from());
+            if (body.dry === true) return json(res, 200, mergeView(plan));
+            if (!plan.ready) return json(res, 409, { error: plan.problems[0], ...mergeView(plan) });
+            if (!plan.changes) return json(res, 409, { error: "nothing has changed in the batches these ads came from", ...mergeView(plan) });
+            if (Number(body.confirm?.changes) !== plan.changes) return json(res, 409, { error: "what updating comes to is not what was confirmed: read the numbers again and confirm", ...mergeView(plan) });
+            const done = updateSources({ brandDir: dir, batchId: id, sources }); savePicks(gym, id, {});
+            return json(res, 200, { ok: true, ...done });
+          }
+          if (what === "sources/remove") {
+            const source = String(body.source || ""); if (!okSlug(source)) return json(res, 400, { error: "name the batch whose ads to take out" });
+            const plan = guard(removePlan({ brandDir: dir, batchId: id, source }), []);
+            if (body.dry === true) return json(res, 200, mergeView(plan));
+            if (!plan.ready) return json(res, 409, { error: plan.problems[0], ...mergeView(plan) });
+            if (Number(body.confirm?.ads) !== plan.ads) return json(res, 409, { error: "the ads to take out are not what was confirmed: read the numbers again and confirm", ...mergeView(plan) });
+            const done = removeSource({ brandDir: dir, batchId: id, source }); savePicks(gym, id, {});
+            return json(res, 200, { ok: true, ...done });
+          }
+          if (what === "sources/undo") {
+            const plan = guard(undoPlan({ brandDir: dir, batchId: id }), []);
+            if (body.dry === true) return json(res, 200, mergeView(plan));
+            if (!plan.ready) return json(res, 409, { error: plan.problems[0], ...mergeView(plan) });
+            if (Number(body.confirm?.n) !== plan.step.n) return json(res, 409, { error: "the step to undo is not the one that was confirmed: read it again and confirm", ...mergeView(plan) });
+            const done = undoLast({ brandDir: dir, batchId: id }); savePicks(gym, id, {});
+            return json(res, 200, { ok: true, ...done });
+          }
+        } catch (e) { return json(res, 400, { error: e.message }); }
+        return json(res, 405, { error: "not that way" });
+      }
       if (what === "grow" && (req.method === "GET" || req.method === "POST")) {
         const dir = brandDir(gym), brief = readJsonFile(briefPath(gym, id));
         if (!brief) return json(res, 404, { error: "no such batch" });
@@ -2876,14 +2939,20 @@ const server = createServer(async (req, res) => {
       if (!okSlug(gym) || !existsSync(join(brandDir(gym), "gym-profile.json"))) return json(res, 400, { error: "bad gym" });
       const dir = brandDir(gym), body = await readBody(req);
       if (what === "merge") {
+        // Any batches (2026-12-02): with a merged batch among them the others join it (`into` names which, when there are
+        // two and neither is on Facebook); `take` { batch: "kept" } leaves a batch's ads not looked at behind; `leave` is
+        // the ads the owner unticked. The confirmation names the total the batch would hold.
         const sources = Array.isArray(body.sources) ? [...new Set(body.sources.map(String))].filter(okSlug) : [];
-        let plan; try { plan = mergePlan({ brandDir: dir, sources }); } catch (e) { return json(res, 400, { error: e.message }); }
+        const take = Object.fromEntries(Object.entries(body.take && typeof body.take === "object" ? body.take : {}).filter(([k, v]) => okSlug(k) && v === "kept"));
+        const leave = Array.isArray(body.leave) ? body.leave.map(String).filter((k) => /^[a-z0-9][a-z0-9-]*\/[^/]+$/.test(k)).slice(0, 400) : [], into = okSlug(String(body.into || "")) ? String(body.into) : null;
+        let plan; try { plan = mergeAnyPlan({ brandDir: dir, sources, into, take, leave }); } catch (e) { return json(res, 400, { error: e.message }); }
         const busy = sources.filter((id) => activeRun(gym, id) || orphanBatch(gym, id));
         if (busy.length) plan.problems.push(`${busy.join(", ")} ${busy.length === 1 ? "is" : "are"} being made right now: wait for the run to end, or stop it`), plan.ready = false;
-        if (body.dry === true) return json(res, 200, mergeView(plan));
-        if (!plan.ready) return json(res, 409, { error: plan.problems[0], ...mergeView(plan) });
-        if (Number(body.confirm?.ads) !== plan.ads) return json(res, 409, { error: "what merging these batches comes to is not what was confirmed: read the numbers again and confirm", ...mergeView(plan) });
-        let made; try { made = mergeBatches({ brandDir: dir, sources, batchId: plan.batch_id }); } catch (e) { return json(res, 400, { error: e.message }); }
+        const view = () => ({ ...mergeView(plan), list: (plan.list || []).map((l) => ({ ...l, url: `/files/brands/${gym}/outputs/${l.file}` })) });
+        if (body.dry === true) return json(res, 200, view());
+        if (!plan.ready) return json(res, 409, { error: plan.problems[0], ...view() });
+        if (Number(body.confirm?.total ?? body.confirm?.ads) !== plan.total) return json(res, 409, { error: "what merging these batches comes to is not what was confirmed: read the numbers again and confirm", ...view() });
+        let made; try { made = mergeAny({ brandDir: dir, sources, into, take, leave }); } catch (e) { return json(res, 400, { error: e.message }); }
         savePicks(gym, made.batch_id, {});                 // the picks file, written from the Keeps that came along
         try { recordUse(dir, made.offer); } catch {}
         const { dir: _d, ...said } = made;
@@ -3161,7 +3230,9 @@ const server = createServer(async (req, res) => {
         const brief = readJsonFile(briefPath(body.gym, body.batch));
         if (!brief) return json(res, 404, { error: `no brief for batch ${body.batch}` });
         // Videos added as they are (footage-video.mjs): nothing to plan, run, re-render or make Stories of. Publishing is as for any batch.
-        if (brief.imported && !["batch-publish", "batch-form-swap"].includes(kind)) return json(res, 409, { error: noRunWhy(brief) });
+        const mergedRun = kind === "merged-stories" || kind === "merged-words";
+        if (mergedRun && brief.imported !== MERGED) return json(res, 409, { error: "that is for a merged batch, and this is not one" });
+        if (brief.imported && !mergedRun && !["batch-publish", "batch-form-swap"].includes(kind)) return json(res, 409, { error: noRunWhy(brief) });
         // A batch that went into a merged one is published as part of it, never a second time by itself.
         if (kind === "batch-publish" && mergedInto(brandDir(body.gym), brief)) return json(res, 409, { error: `this batch was merged into ${mergedInto(brandDir(body.gym), brief)}: publish that one. To publish this one by itself, undo the merge first` });
         // A directed batch: the scenes its plan drafted are approved by this confirmation — only when
@@ -3221,6 +3292,29 @@ const server = createServer(async (req, res) => {
           // the owner checks it in Ads Manager, then the next run makes the rest.
           const oneFirst = uploadChecks(plan, readJsonFile(join(out, "publish.json")), {}).one_first;
           body.confirm = { first: oneFirst ? 1 : c.first ?? null, archive, archive_removed: archiveRemoved };
+        } else if (spec.spends === "merged-stories" || spec.spends === "merged-words") {
+          // From inside a merged batch: what was confirmed must be what is true now, and no batch it works in may be busy.
+          const dir = brandDir(body.gym), c = body.confirm || {};
+          let plan, also;
+          try {
+            if (kind === "merged-stories") {
+              if (!Number.isInteger(c.max_calls) || c.max_calls < 0 || c.max_calls > MAX_CALLS_CAP) return json(res, 400, { error: `confirm the call cap for the Stories versions (0–${MAX_CALLS_CAP})` });
+              plan = storiesPlan({ brandDir: dir, batchId: body.batch }); also = plan.sources.filter((x) => !x.why).map((x) => x.id);
+              if (!plan.ready) return json(res, 409, { error: "every image here that can have a Stories version has one" });
+              if (c.ads !== plan.ads) return json(res, 409, { error: `the images to make Stories versions for are not what was confirmed (${plan.ads} now): read it again and confirm` });
+              body.confirm = { max_calls: c.max_calls };
+            } else {
+              const w = wordsFrom(body.words || {}); if (w.error) return json(res, 400, { error: w.error });
+              plan = wordsPlan({ brandDir: dir, batchId: body.batch, ...w, check: validateInputs }); also = plan.sources.filter((x) => x.how === "render" || x.how === "videos").map((x) => x.id);
+              if (!plan.ready) return json(res, 409, { error: plan.problems[0] });
+              if (c.renders !== plan.renders || c.images !== plan.images) return json(res, 409, { error: "what changing the words comes to is not what was confirmed: read it again and confirm" });
+              body.words = w; try { recordUse(dir, plan.now.offer); } catch {}
+            }
+          } catch (e) { return json(res, 400, { error: e.message }); }
+          const going = [body.batch, ...also].filter((b) => activeRun(body.gym, b) || orphanBatch(body.gym, b));
+          if (going.length) return json(res, 409, { error: `${going.join(", ")} ${going.length === 1 ? "has" : "have"} a run going right now: wait for it to end, or stop it` });
+          if (kind === "merged-stories") for (const b of also) { try { savePicks(body.gym, b, {}); } catch {} }    // each source's picks file, as the panel writes it
+          body.also = also;
         } else if (spec.spends === "form-swap") {
           // What was confirmed must be what is true now: the form the ads are given, and which ads.
           const c = body.confirm || {}, dir = brandDir(body.gym), out = join(dir, "outputs", body.batch), profile = readJsonFile(join(dir, "gym-profile.json")) || {};
