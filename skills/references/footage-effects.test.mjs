@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { FX, SHOW, SHOWN_NEVER, clockOf, timeAt, saidIn, settleGraphics, settleCutaways, startFor, zoomFor, videoSegments, closerCrop, touches, falseStarts, holdFills, gathered, planFromDraft, buildEffectsPrompt,
+import { FX, SHOW, SHOWN_NEVER, clockOf, timeAt, saidIn, settleGraphics, settleCutaways, startFor, zoomFor, videoSegments, closerCrop, touches, steadyFaces, falseStarts, holdFills, gathered, planFromDraft, buildEffectsPrompt,
   draftEffects, effectsView, effectsKey, setEffect, readEffects, effectsRun, cutWithEffects } from "./footage-effects.mjs";
 import { buildSheet } from "./footage-editor.mjs";
 
@@ -91,6 +91,9 @@ test("FX2 the picture: segments on a frame grid with the closer stretches and cu
   assert.deepEqual(holdFills(held, { lengths: { "short.mov": 3, "roll.mov": 1.5 }, pool: [{ key: "roll.mov", seconds: 1.5 }] }).cutaways, [], "no clip long enough: the frame holds, as the plain cut has it");
   // a false start: the next line begins with the same words and goes on
   assert.deepEqual(falseStarts([{ n: 1, said: "Give us six weeks." }, { n: 5, said: "We will do a full body scan" }, { n: 6, said: "We will do a full body scan and a training program for you." }, { n: 7, said: "We will not waste your time." }]), [5]);
+  // a "face" in one frame only, with nothing like it just before or after, is the finder's slip; a face that moves is the same face
+  const real = (y) => ({ x: 0.43, y, w: 0.13, h: 0.07 }), slip = { x: 0.55, y: 0.575, w: 0.11, h: 0.06 };
+  assert.deepEqual(steadyFaces([{ t: 0, faces: [real(0.25)] }, { t: 0.2, faces: [real(0.26), slip] }, { t: 0.4, faces: [real(0.31)] }, { t: 0.6, faces: [] }, { t: 0.8, faces: [slip] }, { t: 1, faces: [] }]).map((x) => x.faces.length), [1, 1, 1, 0, 0, 0]);
   // what touches a face, and when first
   const frames = [0, 0.2, 0.4, 0.6].map((t) => ({ t, faces: [t >= 0.4 ? { x: 0.4, y: 0.16, w: 0.2, h: 0.14 } : { x: 0.4, y: 0.4, w: 0.2, h: 0.14 }] })), box = { left: 0.2, right: 0.8, top: 0.148, bottom: 0.2 };
   assert.deepEqual(touches([{ what: "a headline", from: 0, to: 1, box, ref: "g" }, { what: "gone by then", from: 0, to: 0.4, box }], frames), [{ what: "a headline", at: 0.4, ref: "g" }]);

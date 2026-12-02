@@ -24,8 +24,9 @@
  * as a stack is shown as a **tally** — the item being said as one card, the finished ones as their marks beside it.
  * Every stretch is framed round its own faces first (a head that would reach the graphics, or a chin the captions,
  * is moved clear by a small crop), and after the cut is made every graphic and caption is held against the faces
- * found in the finished picture (`touches`): a graphic that would still touch one is taken down before it does, or
- * left out, and said; a caption on a face stops the cut, nothing is saved.
+ * found in the finished picture (`touches`; a "face" seen in one frame only is the finder's slip, `steadyFaces`): a
+ * graphic that would still touch one is taken down before it does, or left out, and said; a stretch where a face
+ * still reaches the captions is framed again and cut again; a caption left on a face stops the cut, nothing is saved.
  *
  * The plan is the shoot's `effects.json` (which sentences are closer, the cutaways, the graphics, each timed by the
  * words it goes with). **The agent writes it** (`draftEffects`: ONE text call, the owner's click — told the video
@@ -58,7 +59,7 @@ const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length 
  */
 export const FX = {
   zoom: 1.1, top: 0.148, hair: 0.38, side: 0.1, gap: 0.008, cap_top: 0.595, lead: 0.08, in_s: 0.22, out_s: 0.14, min_face: 0.025, sample: 5,
-  card_h: 92, card_gap: 12, width: 0.88, max_font: 104, move_max: { take: 1.2, footage: 1.3 },
+  card_h: 92, card_gap: 12, width: 0.88, max_font: 104, slack: 0.006, move_max: { take: 1.2, footage: 1.3 },
   picture: "eq=contrast=1.04:saturation=1.08,unsharp=3:3:0.3",
   voice: "highpass=f=80,acompressor=threshold=-21dB:ratio=2:attack=10:release=160:makeup=1",
 };
@@ -122,15 +123,17 @@ export function videoSegments(plan, { closer = [], cutaways = [], fps = CUT.fps,
 /**
  * The closer framing of a stretch: a crop of 1/z of the frame about a point (ax, ay), placed so the hair stays under
  * `clearTop` (the graphics' band) and the chin over `clearBottom` (the captions). Where both cannot hold at z, a
- * smaller z is tried, down to none. `faces` are the boxes found over the stretch. Pure.
+ * smaller z is tried, down to none. `faces` are the boxes found over the stretch. A crop that leaves `FX.slack` of the
+ * frame's height free on both sides is taken first: the faces are sampled, and a head moves between samples. Pure.
  */
-export function closerCrop(faces, z, { clearTop, clearBottom, footage = false }) {
+export function closerCrop(faces, z, { clearTop, clearBottom, footage = false, slack = FX.slack }) {
   if (!faces.length) return footage ? { z, ax: 0.5, ay: 0.5 } : { z: 1, ax: 0.5, ay: 0.5, why: "no face was found in this stretch" };
   const hair = Math.min(...faces.map((f) => f.y - FX.hair * f.h)), chin = Math.max(...faces.map((f) => f.y + f.h)), cx = median(faces.map((f) => f.x + f.w / 2)), cy = median(faces.map((f) => f.y + f.h / 2));
   // the size asked for first, then smaller ones; a head that already reaches the graphics is moved down by coming a little closer than asked (the crop is taken from the top)
   const sizes = []; for (let k = z; k > 1.004; k = r2(k - 0.01)) sizes.push(k); for (let k = r2(z + 0.01); k <= r2(z + 0.3); k = r2(k + 0.01)) sizes.push(k);
-  for (const k of sizes) {
-    const hi = Math.min(1, (hair * k - clearTop) / (k - 1)), lo = Math.max(0, (chin * k - clearBottom) / (k - 1));
+  // with a little slack first (a head moves between the frames looked at), then without
+  for (const m of slack ? [slack, 0] : [0]) for (const k of sizes) {
+    const hi = Math.min(1, (hair * k - clearTop - m) / (k - 1)), lo = Math.max(0, (chin * k - clearBottom + m) / (k - 1));
     if (lo <= hi) { const ay = Math.min(hi, Math.max(lo, cy)); return { z: k, ax: r4(cx), ay: r4(ay), hair: r4(ay + (hair - ay) * k), chin: r4(ay + (chin - ay) * k) }; }
   }
   return { z: 1, ax: 0.5, ay: 0.5, why: "there is no room to come closer without the head reaching the graphics or the captions" };
@@ -165,6 +168,16 @@ function facesOver(file, ss, d, dir, every = 3, step = null) {
   ff([...(ss != null ? ["-ss", String(ss), "-t", String(Math.max(d, 0.2))] : []), "-i", file, "-vf", `${step ? `select=not(mod(n\\,${step})),` : brief ? "" : `fps=${every},`}scale=360:-2`, ...(step ? ["-fps_mode", "vfr"] : brief ? ["-frames:v", "1"] : []), "-q:v", "4", join(dir, "f-%05d.jpg")]);
   const names = readdirSync(dir).filter((n) => n.endsWith(".jpg")).sort();
   return findFaces(names.map((n) => join(dir, n))).map((x, i) => ({ t: r3(i / every), faces: x.faces }));
+}
+/**
+ * The faces that are really there. A "face" found in one sampled frame with nothing like it in the frame before or
+ * the frame after (within one face's size) is the finder's slip — a hand, a pattern — and is left out: Vision took
+ * something by a speaker's hand for a face in a single frame as she reached for the phone, and the cut was refused
+ * for a caption on it (2026-12-02). Pure.
+ */
+export function steadyFaces(frames) {
+  const near = (a, list) => (list || []).some((b) => Math.abs(b.x + b.w / 2 - a.x - a.w / 2) <= Math.max(a.w, b.w) && Math.abs(b.y + b.h / 2 - a.y - a.h / 2) <= Math.max(a.h, b.h));
+  return frames.map((fr, i) => ({ ...fr, faces: fr.faces.filter((x) => near(x, frames[i - 1]?.faces) || near(x, frames[i + 1]?.faces)) }));
 }
 /** The part of the frame a face keeps for itself: the box with its hair above and a little either side. */
 export const faceKeep = (f) => ({ left: f.x - FX.side * f.w, right: f.x + f.w + FX.side * f.w, top: f.y - FX.hair * f.h, bottom: f.y + f.h });
@@ -612,7 +625,7 @@ export async function cutWithEffects({ gymDir: givenDir, id, spec: given = null,
     for (const [i, s] of segs.entries()) {
       const footage = !!(s.cutaway || s.footage), over = graphics.filter((g) => g.from < s.to && g.to > s.from);
       if (!s.closer && !over.length && footage) continue;
-      const faces = facesIn(files[s.file].path, s.ss, s.frames / fps, join(work, `raw-${i}`), 3).flatMap((x) => [...x.faces].sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 1));
+      const faces = facesIn(files[s.file].path, s.ss, s.frames / fps, join(work, `raw-${i}`), 5).flatMap((x) => [...x.faces].sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 1));
       const band = Math.max(over.length ? Math.max(...over.map(bandOf)) : 0, s.closer?.clear || 0);
       if (s.closer) {
         const c = closerCrop(faces, s.closer.zoom || zoomFor(faces), { clearTop: Math.max(band, band0), clearBottom: footage ? 1 : clearBottom, footage });
@@ -626,15 +639,13 @@ export async function cutWithEffects({ gymDir: givenDir, id, spec: given = null,
     }
     // 2. the picture, segment by segment, then joined
     log(`cutting ${segs.length} segments, ${plan.seconds} s …`);
-    const list = ["ffconcat version 1.0"];
-    for (const [i, s] of segs.entries()) {
-      const out = join(work, `seg-${String(i).padStart(3, "0")}.mp4`), c = s.crop || null;
-      const crop = c ? `crop=w=iw/${c.z}:h=ih/${c.z}:x=${c.ax}*(iw-iw/${c.z}):y=${c.ay}*(ih-ih/${c.z}),` : "";
-      ff(["-ss", String(s.ss), "-t", String(r3(s.frames / fps + 1)), "-i", files[s.file].path, "-an", "-vf", `${crop}scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},fps=${fps},setsar=1,tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${s.frames},setpts=PTS-STARTPTS`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "10", "-preset", "veryfast", out]);
-      list.push(`file '${out.replace(/'/g, "'\\''")}'`);
-    }
-    const base = join(work, "base.mp4"); writeFileSync(join(work, "segs.txt"), list.join("\n") + "\n");
-    ff(["-f", "concat", "-safe", "0", "-i", join(work, "segs.txt"), "-c", "copy", base]);
+    const segFile = (i) => join(work, `seg-${String(i).padStart(3, "0")}.mp4`), base = join(work, "base.mp4");
+    const renderSeg = (i) => {
+      const s = segs[i], c = s.crop || null, crop = c ? `crop=w=iw/${c.z}:h=ih/${c.z}:x=${c.ax}*(iw-iw/${c.z}):y=${c.ay}*(ih-ih/${c.z}),` : "";
+      ff(["-ss", String(s.ss), "-t", String(r3(s.frames / fps + 1)), "-i", files[s.file].path, "-an", "-vf", `${crop}scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},fps=${fps},setsar=1,tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${s.frames},setpts=PTS-STARTPTS`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "10", "-preset", "veryfast", segFile(i)]);
+    };
+    const joinSegs = () => { writeFileSync(join(work, "segs.txt"), ["ffconcat version 1.0", ...segs.map((_, i) => `file '${segFile(i).replace(/'/g, "'\\''")}'`)].join("\n") + "\n"); ff(["-f", "concat", "-safe", "0", "-i", join(work, "segs.txt"), "-c", "copy", base]); };
+    segs.forEach((_, i) => renderSeg(i)); joinSegs();
     // 3. the sound, as the plain cut makes it, with a light polish
     const inputs = [], chain = [], on = (x, y) => x && y && x.a[0] === y.a[0] && Math.abs(x.a[2] - y.a[1]) < 0.005;
     plan.pieces.forEach((p, i) => {
@@ -644,7 +655,25 @@ export async function cutWithEffects({ gymDir: givenDir, id, spec: given = null,
     chain.push(plan.pieces.map((_, i) => `[a${i}]`).join("") + `concat=n=${plan.pieces.length}:v=0:a=1[araw]`, `[araw]${FX.voice},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]`);
     const sound = join(work, "sound.wav"); ff([...inputs, "-filter_complex", chain.join(";"), "-map", "[a]", "-c:a", "pcm_s16le", sound]);
     // 4. the faces in the finished picture
-    const frames = facesIn(base, null, null, join(work, "faces"), FX.sample, Math.round(fps / FX.sample));
+    const facesOfBase = () => steadyFaces(facesIn(base, null, null, join(work, "faces"), FX.sample, Math.round(fps / FX.sample)));
+    let frames = facesOfBase();
+    // A face that still reaches the captions in the finished picture — a moment the look at the raw take missed, or a
+    // second face in the shot — has its stretch framed again round every face seen in it, and that stretch is cut again.
+    for (let round = 0; round < 3; round++) {
+      const low = new Set();
+      for (const fr of frames) if (fr.faces.some((x) => x.y + x.h > clearBottom)) { const i = segs.findIndex((s) => fr.t >= s.from - 1e-6 && fr.t < s.to - 1e-6); if (i >= 0) low.add(i); }
+      let again = 0;
+      for (const i of low) {
+        const s = segs[i], c = s.crop || { z: 1, ax: 0.5, ay: 0.5 }, over = graphics.filter((g) => g.from < s.to && g.to > s.from);
+        // the faces as they sit in the take's own frame: the crop undone
+        const seen = frames.filter((fr) => fr.t >= s.from - 1e-6 && fr.t < s.to - 1e-6).flatMap((fr) => fr.faces).map((x) => ({ x: x.x / c.z + c.ax * (1 - 1 / c.z), y: x.y / c.z + c.ay * (1 - 1 / c.z), w: x.w / c.z, h: x.h / c.z }));
+        const n = closerCrop(seen, c.z, { clearTop: Math.max(over.length ? Math.max(...over.map(bandOf)) : 0, s.closer ? band0 : 0, s.closer?.clear || 0), clearBottom });
+        if (n.z > 1 && (n.z !== c.z || n.ay !== c.ay || n.ax !== c.ax)) { s.crop = n; if (!s.closer) s.moved = true; renderSeg(i); again++; }
+      }
+      if (!again) break;
+      log(`framing ${again} stretch${again === 1 ? "" : "es"} again: a face reached the captions …`);
+      joinSegs(); frames = facesOfBase();
+    }
     // 5. the graphics: a list is a stack where the stack fits above every head it is shown over, else a tally
     const hairOver = (from, to) => { const tops = frames.filter((f) => f.t >= from - 0.3 && f.t < to + 0.3).flatMap((f) => f.faces.map((x) => faceKeep(x).top)); return tops.length ? Math.min(...tops) : 1; };
     for (const g of graphics) {
