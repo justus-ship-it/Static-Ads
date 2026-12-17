@@ -19,7 +19,7 @@ import { launchBrowser, loadCatalogue, renderComposite } from "./render-composit
 import { fitLayouts } from "./check-visual.mjs";
 import { assignVariants } from "./assign-variants.mjs";
 import { cropImage } from "./clean-photo.mjs";
-import { ageTargets, ageBand, spreadFor, scenePool, SPREAD_WISH, validateBrief, sceneAudience, planVisuals, primaryLayouts, loadScenes, adFolders, resolveSelections, runBatch, growBatch, growOptions, madeLooks, madeLayouts, madeShape, slug, sceneProblems, sceneWarnings, CHECKS_VERSION, loadRulings, withRulings, MAX_CALLS_CAP } from "./plan-offer-batch.mjs";
+import { ageTargets, ageBand, spreadFor, scenePool, SPREAD_WISH, validateBrief, sceneAudience, planVisuals, primaryLayouts, loadScenes, adFolders, carriedPicks, resolveSelections, runBatch, growBatch, growOptions, madeLooks, madeLayouts, madeShape, slug, sceneProblems, sceneWarnings, CHECKS_VERSION, loadRulings, withRulings, MAX_CALLS_CAP } from "./plan-offer-batch.mjs";
 const sceneProblemsOf = (s) => sceneProblems(s).join("; ");
 import { poseProblem } from "./visual-prompts.mjs";
 import { rejectScene } from "./scene-library.mjs";
@@ -1421,4 +1421,46 @@ test("B21 the filming stops early when Google keeps refusing (2026-11-22: F45 Xi
     const spend = JSON.parse(readFileSync(join(dir, "outputs", "refused-run", "video-spend.json"), "utf-8"));
     assert.equal(spend.seconds, 0, "a refused request films nothing");
   } finally { delete process.env.VIDEO_LIBRARY_DIR; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B22 the owner's picks follow an ad a run renames (2026-12-02): a Keep or Exclude is kept by folder and a folder is named for its area, so a new name for an area used to leave every pick behind — the kept ads read as not looked at and the excluded ones came back. An area renamed in place is the same area; an ad whose look changed comes back to be looked at; nothing in the picks file is changed or removed", async () => {
+  const ad = (folder, candidate, location, location_index, more = {}) => ({ folder, candidate, location, location_index, treatment: "t1", style: "s1", palette: "white", photos: [candidate.replace("c", "g")], ...more });
+  const old = [ad("101-c01-bishan-t1-white", "c01", "BISHAN", 0), ad("102-c01-thomson-t1-white", "c01", "THOMSON", 1), ad("103-c02-bishan-t1-white", "c02", "BISHAN", 0), ad("104-c02-thomson-t1-white", "c02", "THOMSON", 1)];
+  const picks = { "101-c01-bishan-t1-white": "keep", "102-c01-thomson-t1-white": "exclude", "103-c02-bishan-t1-white": "exclude" };
+  // BISHAN becomes ANG MO KIO in place: its picks follow; THOMSON's folders did not change, so nothing is added for them.
+  const now = [ad("101-c01-ang-mo-kio-t1-white", "c01", "ANG MO KIO", 0), ad("102-c01-thomson-t1-white", "c01", "THOMSON", 1), ad("103-c02-ang-mo-kio-t1-white", "c02", "ANG MO KIO", 0), ad("104-c02-thomson-t1-white", "c02", "THOMSON", 1)];
+  assert.deepEqual(carriedPicks(old, now, picks), { ads: { "101-c01-ang-mo-kio-t1-white": "keep", "103-c02-ang-mo-kio-t1-white": "exclude" }, carried: 2, renamed: { bishan: "ang mo kio" } });
+  // A renumbering alone (an earlier look failed, so the numbers moved up): the same ad, the same pick.
+  assert.deepEqual(carriedPicks(old, [ad("101-c02-bishan-t1-white", "c02", "BISHAN", 0), ad("102-c02-thomson-t1-white", "c02", "THOMSON", 1)], picks).ads, { "101-c02-bishan-t1-white": "exclude" });
+  // A look that changed is another picture: it comes back to be looked at.
+  assert.equal(carriedPicks(old, [ad("101-c01-ang-mo-kio-t3-white", "c01", "ANG MO KIO", 0, { treatment: "t3" }), ad("102-c01-thomson-t1-white", "c01", "THOMSON", 1)], picks).carried, 0);
+  // An area taken off the list and another kept is no rename: BISHAN's picks never land on THOMSON's ads. Two swapped are still themselves.
+  assert.deepEqual(carriedPicks(old, [ad("101-c01-thomson-t1-white", "c01", "THOMSON", 0), ad("102-c02-thomson-t1-white", "c02", "THOMSON", 0)], picks), { ads: { "101-c01-thomson-t1-white": "exclude" }, carried: 1, renamed: {} });
+  assert.deepEqual(carriedPicks(old, [ad("101-c01-thomson-t1-white", "c01", "THOMSON", 0), ad("102-c01-bishan-t1-white", "c01", "BISHAN", 1)], picks), { ads: { "101-c01-thomson-t1-white": "exclude", "102-c01-bishan-t1-white": "keep" }, carried: 2, renamed: {} });
+  // A pick already on the new folder stands; no picks, nothing to do.
+  assert.equal(carriedPicks(old, now, { ...picks, "101-c01-ang-mo-kio-t1-white": "exclude" }).ads["101-c01-ang-mo-kio-t1-white"], undefined);
+  assert.equal(carriedPicks(old, now, {}).carried, 0);
+
+  // A real re-render with one area's new name: the run itself carries them, and says so.
+  const dir = brandSetup();
+  try {
+    await realPhotos(dir);
+    const deps = { ...fakes([]), browser }, out = join(dir, "outputs", "test-batch");
+    const first = await runBatch({ brandDir: dir, brief: BRIEF, deps, log: () => {} });
+    const [l0, l1] = BRIEF.locations, at = (l) => first.batch.ads.filter((a) => a.location === l).map((a) => a.folder);
+    const mine = { [at(l0)[0]]: "keep", [at(l0)[1]]: "exclude", [at(l0)[2]]: "exclude", [at(l1)[0]]: "exclude", [at(l1)[1]]: "keep" };
+    writeFileSync(join(out, "review.json"), JSON.stringify({ ads: mine, photos: { g01: "exclude" }, updated: "2026-12-01T00:00:00.000Z" }));
+    const said = [], again = await runBatch({ brandDir: dir, brief: { ...BRIEF, locations: ["NEW TOWN", l1] }, renderOnly: true, deps, log: (m) => said.push(m) });
+    const now2 = (l) => again.batch.ads.filter((a) => a.location === l).map((a) => a.folder), rv = JSON.parse(readFileSync(join(out, "review.json"), "utf-8"));
+    assert.equal(again.batch.ads.length, first.batch.ads.length);
+    assert.ok(now2("NEW TOWN").every((f) => /new-town/.test(f)) && !now2("NEW TOWN").some((f) => at(l0).includes(f)), "the area's ads have new folders");
+    assert.deepEqual([rv.ads[now2("NEW TOWN")[0]], rv.ads[now2("NEW TOWN")[1]], rv.ads[now2("NEW TOWN")[2]], rv.ads[now2("NEW TOWN")[3]]], ["keep", "exclude", "exclude", undefined], "each pick is on the renamed ad; an ad not looked at is still not looked at");
+    assert.deepEqual([rv.ads[at(l1)[0]], rv.ads[at(l1)[1]], rv.photos], ["exclude", "keep", { g01: "exclude" }], "the other area's picks and the photo picks are as they were");
+    assert.ok(said.includes("· your picks: 3 carried to the renamed ads (1 kept, 2 excluded)"), said.join("\n"));
+    // The same words again: nothing to carry, nothing said, the file untouched.
+    const stamp = rv.updated, quiet = [];
+    await runBatch({ brandDir: dir, brief: { ...BRIEF, locations: ["NEW TOWN", l1] }, renderOnly: true, deps, log: (m) => quiet.push(m) });
+    assert.equal(JSON.parse(readFileSync(join(out, "review.json"), "utf-8")).updated, stamp);
+    assert.ok(!quiet.some((m) => /your picks/.test(m)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

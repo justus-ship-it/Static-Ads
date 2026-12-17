@@ -816,6 +816,27 @@ test("U12 profiles: GET says how finished a profile is; a save with a token or a
   w = await (await call(`/api/client/${GYM}/wordings`)).json();
   assert.equal(w.wordings[0].text, "6 Week Strength Kickstart", "the words just run come first");
   assert.equal(w.wordings[0].uses, 1);
+  // The picks follow an ad whose area gets a new name (2026-12-02): a pick is kept by folder and a folder is named for its
+  // area, so Change words used to leave every Keep and Exclude of that area behind. The run carries them, and the panel's
+  // refresh of the picks file keeps them; the area's old name back, they are back where they were.
+  {
+    const bp = join(g, "batches", BRIEF.batch_id, "brief.json"), bo = join(g, "outputs", BRIEF.batch_id), picksUrl = `/api/client/${GYM}/batch/${BRIEF.batch_id}/picks`;
+    const adsOf = (area) => JSON.parse(readFileSync(join(bo, "batch.json"), "utf-8")).ads.filter((a) => a.location === area), picks = () => JSON.parse(readFileSync(join(bo, "review.json"), "utf-8")).ads;
+    const kick = { ...b, offer: "6 Week Strength Kickstart" }, area = b.locations[0], here = adsOf(area), was = existsSync(join(bo, "review.json")) ? picks() : {};
+    assert.equal((await call(picksUrl, { method: "PUT", body: { ads: { [here[0].folder]: "keep", [here[1].folder]: "exclude" } } })).status, 200);
+    writeFileSync(bp, JSON.stringify({ ...kick, locations: ["NEW TOWN", ...b.locations.slice(1)] }, null, 2) + "\n");
+    const moved = await runAndWait({ kind: "batch-rerender", gym: GYM, batch: BRIEF.batch_id });
+    assert.equal(moved.code, 0, moved.lines.join("\n"));
+    assert.ok(moved.lines.some((l) => /your picks: \d+ carried to the renamed ads/.test(l)), moved.lines.join("\n"));
+    const there = adsOf("NEW TOWN"), same = (x) => there.find((a) => a.candidate === x.candidate && a.treatment === x.treatment && a.palette === x.palette);
+    assert.ok(/new-town/.test(same(here[0]).folder) && same(here[0]).folder !== here[0].folder, "the area's ads have new folders");
+    assert.deepEqual([picks()[same(here[0]).folder], picks()[same(here[1]).folder], picks()[here[0].folder], picks()[here[1].folder]], ["keep", "exclude", undefined, undefined], "the picks are on the renamed ads, in the file the panel wrote after the run");
+    writeFileSync(bp, JSON.stringify(kick, null, 2) + "\n");
+    const back = await runAndWait({ kind: "batch-rerender", gym: GYM, batch: BRIEF.batch_id });
+    assert.equal(back.code, 0, back.lines.join("\n"));
+    assert.deepEqual([picks()[here[0].folder], picks()[here[1].folder], adsOf("NEW TOWN").length], ["keep", "exclude", 0]);
+    assert.equal((await call(picksUrl, { method: "PUT", body: { ads: { [here[0].folder]: was[here[0].folder] ?? null, [here[1].folder]: was[here[1].folder] ?? null } } })).status, 200);
+  }
   writeFileSync(join(g, "batches", BRIEF.batch_id, "brief.json"), JSON.stringify(b, null, 2) + "\n");
   // Saving a profile: checked first; nothing is written when it is wrong.
   const before = readFileSync(pf, "utf-8");

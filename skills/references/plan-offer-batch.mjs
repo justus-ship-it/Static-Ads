@@ -504,6 +504,28 @@ export function madeLooks(old, photos) {
   for (const a of old?.ads || []) if (a.photos?.length && !a.card && !a.video && a.photos.every((id) => ids.has(id)) && !seen.has(a.candidate)) seen.set(a.candidate, { id: a.candidate, visual: a.photos[0], images: a.photos, treatment: a.treatment, style: a.style, palette: a.palette });
   return [...seen.values()];
 }
+/**
+ * The owner's picks, carried to the ads a run renamed (2026-12-02). A Keep or Exclude is kept by the ad's folder, and a
+ * folder is named for its number, its area, its layout and its pairing — so a new name for an area, or a renumbering,
+ * left every pick of the batch behind: the kept ads read "not looked at" and the excluded ones came back. Pure:
+ * `oldAds` / `newAds` are batch.json's ads before and after, `picks` is review.json's `ads`. An ad is the same ad when
+ * its candidate, its area, its look (layout, style, pairing, photos) and its kind are the same; **an area that changed
+ * its name in place** (the same position in the brief's list, the old name gone and the new one new) is the same area.
+ * An ad whose look changed is a different picture and comes back to be looked at, as before. Returns the picks to ADD
+ * (`ads`: new folder → decision) and how many (`carried`); nothing is ever taken away here.
+ */
+export function carriedPicks(oldAds = [], newAds = [], picks = {}) {
+  const low = (x) => String(x ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const names = (ads) => { const m = []; for (const a of ads) if (Number.isInteger(a.location_index) && a.location_index >= 0) m[a.location_index] = low(a.location); return m; };
+  const was = names(oldAds), now = names(newAds), renamed = new Map();
+  if (was.length === now.length) was.forEach((w, i) => { if (w && now[i] && w !== now[i] && !now.includes(w) && !was.includes(now[i])) renamed.set(w, now[i]); });
+  const key = (a, area) => JSON.stringify([a.candidate ?? null, area, a.treatment ?? null, a.style ?? null, a.palette ?? null, a.photos || [], a.video_file ? "video" : a.card ? "card" : "image"]);
+  const by = new Map();
+  for (const a of oldAds) if (picks[a.folder]) by.set(key(a, renamed.get(low(a.location)) ?? low(a.location)), picks[a.folder]);
+  const ads = {};
+  for (const a of newAds) { if (picks[a.folder]) continue; const d = by.get(key(a, low(a.location))); if (d) ads[a.folder] = d; }
+  return { ads, carried: Object.keys(ads).length, renamed: Object.fromEntries(renamed) };
+}
 /** One numbered folder per ad (candidate × location), numbered from 101 in candidate order. */
 export function adFolders(results, locations, ratio = "1x1") {
   const ads = [];
@@ -1073,6 +1095,19 @@ export async function runBatch({ brandDir, brief, outDir = null, dryRun = false,
     }
     for (const a of heldVideos) ads.push(a);
     if (keepVideos) for (const x of old?.failed || []) if (x.video) failed.push(x);
+    // The owner's picks follow an ad this run renamed (a new name for its area, another number): review.json is the
+    // panel's file, and only the carried decisions are added to it here — nothing in it is changed or removed.
+    const reviewPath = join(out, "review.json");
+    if (old && existsSync(reviewPath)) {
+      try {
+        const rv = JSON.parse(readFileSync(reviewPath, "utf-8")), moved = carriedPicks(old.ads || [], ads, rv.ads || {});
+        if (moved.carried) {
+          writeFileSync(reviewPath, JSON.stringify({ ...rv, ads: { ...(rv.ads || {}), ...moved.ads }, updated: new Date().toISOString() }, null, 2) + "\n");
+          const n = Object.values(moved.ads), k = n.filter((d) => d === "keep").length, x = n.filter((d) => d === "exclude").length;
+          log(`· your picks: ${moved.carried} carried to the renamed ads (${k} kept, ${x} excluded)`);
+        }
+      } catch (e) { log(`- your picks could not be carried to the renamed ads (${e.message}): look at them again on Pick Ads`); }
+    }
     // image_calls is what the batch has cost in all, across runs: a free re-render must not wipe out the
     // record of the calls that made its photos (the panel showed "0 image calls" after one).
     const batch = {
