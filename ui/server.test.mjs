@@ -5734,3 +5734,62 @@ test("U85 merging with complete freedom (2026-12-02): any batches are ticked —
     assert.deepEqual(await ev("[!!document.querySelector('#rvMsStories'), !!document.querySelector('#rvMwWords')]"), [true, true]);
   } finally { clean(); }
 });
+
+test("U86 Instagram videos on From Instagram (2026-12-18): the gym's videos sorted for the offer the owner types, his one click each way, a used-before video unticked and said, the flags with their seconds, his file for a post with no download, and listening with no confirmation (his word)", async () => {
+  const g = join(brands, GYM), dir = join(g, "instagram-videos"), tmp = mkdtempSync(join(tmpdir(), "u86-"));
+  const clip = (file, seconds = 4) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=720x1280:rate=10:duration=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=300:duration=${seconds}`, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file]);
+  const used = join(g, "outputs", "u86-other-offer");
+  try {
+    mkdirSync(join(dir, "files"), { recursive: true });
+    for (const id of ["ig-U86a", "ig-U86b", "ig-U86c"]) clip(join(dir, "files", `${id}.mp4`));
+    const read = (text, screen = []) => ({ phrases: [{ text, start: 1, end: 3, kind: "speech" }], screen, music: false, shows: "a class", to_camera: true, who: "women", before_after: false });
+    writeFileSync(join(dir, "videos.json"), JSON.stringify({ schema: 1, handle: "u86gym", read_at: "2026-12-18T00:00:00Z", posts_read: 25, choices: {}, videos: [
+      { id: "ig-U86a", file: "files/ig-U86a.mp4", seconds: 4, w: 720, h: 1280, taken: "2026-12-10T00:00:00+0000", post: "https://www.instagram.com/reel/U86a/", caption: "join us", likes: 40, read: read("快來參加U86精實計畫", [{ text: "2025最後機會", start: 0, end: 2 }]) },
+      { id: "ig-U86b", file: "files/ig-U86b.mp4", seconds: 4, taken: "2026-12-09T00:00:00+0000", read: read("每天練就對了") },
+      { id: "ig-U86c", file: "files/ig-U86c.mp4", seconds: 4, taken: "2026-12-08T00:00:00+0000", read: read("40天川字肌計畫開跑") },
+      { id: "ig-U86d", file: null, no_file: "Instagram gives no download for this post (it most likely carries licensed music): drop the video file here", taken: "2026-12-07T00:00:00+0000" },
+      { id: "ig-U86e", file: "files/ig-U86a.mp4", taken: "2026-12-06T00:00:00+0000" },
+    ] }));
+    mkdirSync(used, { recursive: true });
+    writeFileSync(join(used, "batch.json"), JSON.stringify({ offer: "40天川字肌計畫", ads: [{ folder: "101", offer: "40天川字肌計畫", video: { instagram: "ig-U86b" } }] }));
+    const offer = "U86精實計畫", get = async (q = "") => (await call(`/api/client/${GYM}/instagram/videos${q}`)).json();
+    let d = await get();
+    assert.deepEqual([d.videos.length, d.unread, d.handle, d.videos[0].fit], [5, 1, "u86gym", null], "unsorted until an offer is given; one has a file and no reading");
+    assert.deepEqual(d.videos[0].flags.map((f) => [f.words, f.where, f.start]), [["2025", "on screen", 0]]);
+    assert.equal((await fetch(`${panel.url}${d.videos[0].url}`)).status, 200, "the gym's posted video is served to the page");
+    assert.equal((await fetch(`${panel.url}/files/brands/${GYM}/instagram-videos/videos.json`)).status, 404);
+    d = await get(`?offer=${encodeURIComponent(offer)}`);
+    const by = (x) => Object.fromEntries(x.videos.map((v) => [v.id, v.fit]));
+    let f = by(d);
+    assert.deepEqual([f["ig-U86a"].fit, f["ig-U86a"].in, f["ig-U86c"].fit, f["ig-U86c"].in, f["ig-U86d"].in, f["ig-U86e"].fit], ["this", true, "other", false, false, "unread"]);
+    assert.equal(f["ig-U86b"].in, false); assert.match(f["ig-U86b"].why, /already in the u86-other-offer batch for 40天川字肌計畫/);
+    // his one click each way, and Undo; a token is needed
+    assert.equal((await call(`/api/client/${GYM}/instagram/videos/choose`, { method: "POST", body: { offer, id: "ig-U86b", choice: "in" }, token: "wrong" })).status, 403);
+    d = await (await call(`/api/client/${GYM}/instagram/videos/choose`, { method: "POST", body: { offer, id: "ig-U86b", choice: "in" } })).json();
+    assert.equal(by(d)["ig-U86b"].in, true);
+    assert.match((await (await call(`/api/client/${GYM}/instagram/videos/choose`, { method: "POST", body: { offer, id: "ig-U86b", choice: "perhaps" } })).json()).error, /in or out/);
+    assert.equal((await call("/api/run", { method: "POST", body: { kind: "instagram-videos-read", gym: GYM, handle: "not a handle!" } })).status, 400);
+    // the page
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || "page error"); return result.value; };
+    const until = async (ready) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(ready), `never: ${ready}`); };
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u86${Math.random()}#/${GYM}/instagram` }, sessionId); await loaded;
+    await until("document.querySelectorAll('#igvCard [data-igv]').length === 5");
+    assert.match(await ev("document.querySelector('#igvCard').textContent"), /Listen and look at 1 video \(about US\$0\.01\)/);
+    await ev(`(() => { document.querySelector('#igvOffer').value = ${JSON.stringify(offer)}; igvSort(); })(); true`);
+    await until(`IGV.data.offer === ${JSON.stringify(offer)} && /used for U86/.test(document.querySelector('#igvCard').textContent)`);
+    assert.equal(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86a\"]').dataset.in"), "1");
+    assert.match(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86a\"]').textContent"), /a year: 2025 · on screen 0:00 \(a past year\)/);
+    assert.match(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86c\"]').textContent"), /names another offer: 40天川字肌計畫/);
+    assert.match(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86b\"]').textContent"), /Undo[\s\S]*Used before: the u86-other-offer batch · 40天川字肌計畫 · not on Facebook/);
+    await ev("[...document.querySelectorAll('#igvCard [data-igv=\"ig-U86a\"] button')].find(b => b.textContent === 'Leave out').click(); true");
+    await until("!!document.querySelector('#igvCard [data-igv=\"ig-U86a\"][data-in=\"0\"]')");
+    assert.match(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86d\"]').textContent"), /drop the video file here[\s\S]*Choose the file/);
+    // his file for the post with no download
+    const mov = join(tmp, "from-the-gym.mp4"); clip(mov, 3);
+    const r = await fetch(`${panel.url}/api/client/${GYM}/instagram/videos/ig-U86d/file`, { method: "PUT", headers: { "content-type": "application/octet-stream", "x-panel-token": panel.token, "x-original-name": "from-the-gym.mp4" }, body: readFileSync(mov) });
+    d = await r.json(); assert.equal(r.status, 200, JSON.stringify(d));
+    const dv = d.videos.find((v) => v.id === "ig-U86d"); assert.deepEqual([dv.no_file, dv.from, !!dv.url], [null, "owner", true]);
+    assert.match((await (await fetch(`${panel.url}/api/client/${GYM}/instagram/videos/ig-U86d/file`, { method: "PUT", headers: { "content-type": "application/octet-stream", "x-panel-token": panel.token }, body: Buffer.from("not a video") })).json()).error, /MP4 or a MOV/);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(used, { recursive: true, force: true }); rmSync(tmp, { recursive: true, force: true }); }
+});

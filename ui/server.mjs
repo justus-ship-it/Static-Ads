@@ -57,7 +57,7 @@ import { scarcityOf, SHEETS, SHEET_WORDS, addSheetScript, decideSheetScript, dra
 import { filmedScripts, movesFor, moveLabel, knownKit, KIT as VIDEO_KIT, MOVES as VIDEO_MOVES, MOVE_LEAD, USD_PER_IMAGE as VIDEO_USD_PER_IMAGE, factsFor as videoFactsFor, setAside, keepTake, clipStore, coachStore, readyScripts, scriptIssues, filmedLines, proposeEdit, saidAs, setSaid, plainWords, setPlain, LONG_SYLLABLES, readStyle, nameStyle, suggestFacts, closingLine, setClosing, CLOSING_LINE, readPains, addPain, decidePain, suggestPains, PAIN_LIMITS, readScripts, addScript, decideScript, keptScripts, draftScripts, scriptCost, addSample, decideSample, readSamples, adoptSamples, VIDEO_LIBRARY_DIR, setFacts, FACT_LIMITS, presenterOf, presenterProblems, hasFfmpeg, videoCount, MAX_VIDEOS, USD_PER_SECOND, LINES as SCRIPT_LINES, LINE_WORDS as SCRIPT_LINE_WORDS, PRESENTER_GENDERS } from "../skills/references/presenter-video.mjs";
 import { videoResults, whatWins, whatWinsAcross, nextWave, mixSuggestion, gymRowsRead, isActive as adIsActive, SCOPES as WIN_SCOPES, TRACKS as WIN_TRACKS } from "../skills/references/what-wins.mjs";
 import { pullResults, batchRows, gymRows, resultsCsv, writeGymCsv, pullAccountHistory, readHistory, historyRows, allRows, adsetRows, campaignRows, importFromAccount, readCopyRefs, textRows, gymTextRows, takeMetaValue, putBudgetBack } from "../skills/references/meta-results.mjs";
-import { ownCopies, relayoutCopies, flatCopies, draftCopy, readCopy, keptCopies, keepRecommended, addCopy, decideCopy, liveRefs, addCopyRef, editCopyRef, referencesFor, MAX_OPTIONS, ANGLES, KINDS as COPY_KINDS, analyseCopy, ctaLabel, gymLanguage, languageOf as copyLanguageOf } from "../skills/references/draft-copy.mjs";
+import { ownCopies, relayoutCopies, flatCopies, draftCopy, readCopy, keptCopies, keepRecommended, addCopy, decideCopy, liveRefs, addCopyRef, editCopyRef, referencesFor, MAX_OPTIONS, ANGLES, KINDS as COPY_KINDS, analyseCopy, ctaLabel, gymLanguage, languageOf as copyLanguageOf, seasonsIn } from "../skills/references/draft-copy.mjs";
 import { liveEntries, sendToLibrary, LIBRARY_DIR as COPY_LIBRARY, readLibrary as readCopyLibrary, addEntry, editEntry, retireEntry, restoreEntry, usesIn, PLACEHOLDERS as LIBRARY_PLACEHOLDERS } from "../skills/references/copy-library.mjs";
 import { isRetargeting, readPresets, livePresets, importPresets, renamePreset, retirePreset, restorePreset, addPreset, rankPresets, specProblems, summarise, normaliseSpec } from "../skills/references/meta-targeting.mjs";
 import { FOOTAGE_NO_RUN, setFootageWords } from "../skills/references/footage-video.mjs";
@@ -85,6 +85,7 @@ import { IMAGE_EXT as REFERENCE_EXT, MAX_WORDS, REFERENCES_DIR } from "../skills
 import { launchBrowser, renderComposite, validateInputs, isWholeCountry } from "../skills/references/render-composites.mjs";
 import { readReading, checkUrl as checkSiteUrl, MIN_PHOTO_PX, ONBOARDING_DIR } from "../skills/references/read-website.mjs";
 import { readInstagramReading, cleanHandle, INSTAGRAM_DIR, DEFAULT_POSTS, MAX_POSTS } from "../skills/references/read-instagram.mjs";
+import { readLibrary as readIgVideos, toRead as igToRead, usesWithResults as igUses, videosForOffer, chooseVideo, dropVideoFile, flagsOf as igFlagsOf, IGV_DIR, USD_PER_VIDEO as IGV_USD, MAX_LISTEN as IGV_MAX_LISTEN, MAX_VIDEO_BYTES as IGV_MAX_BYTES } from "../skills/references/instagram-videos.mjs";
 import { readMetaFacts, writeMetaReading, readMetaReading, acceptMetaFacts } from "../skills/references/read-meta.mjs";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
@@ -106,6 +107,7 @@ const FOOTAGE_EFFECTS_SCRIPT = join(REPO_ROOT, "skills", "references", "footage-
 const MAX_SAMPLE_BYTES = 600 * 1024 * 1024;
 const READ_SCRIPT = join(REPO_ROOT, "skills", "references", "read-website.mjs");
 const IG_SCRIPT = join(REPO_ROOT, "skills", "references", "read-instagram.mjs");
+const IGV_SCRIPT = join(REPO_ROOT, "skills", "references", "instagram-videos.mjs");
 const CREATIVES_SCRIPT = join(REPO_ROOT, "skills", "references", "read-creatives.mjs");
 const WINS_SCRIPT = join(REPO_ROOT, "skills", "references", "what-wins.mjs");
 const NUMBERS_SCRIPT = join(REPO_ROOT, "skills", "references", "portfolio-numbers.mjs");
@@ -245,6 +247,8 @@ const RUNNABLE = {
   // Onboarding, part two: a gym's Instagram photos through Meta's Business Discovery (read-only; model calls
   // for the sort). The handle is checked for shape before it becomes an argument.
   "instagram-read": { label: "Read Instagram", argv: ({ gym, handle, posts }) => [IG_SCRIPT, "--brand-dir", brandDir(gym), "--handle", handle, "--posts", String(posts)] },
+  "instagram-videos-read": { label: "Read Instagram videos", argv: ({ gym, handle, posts }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--handle", handle, "--posts", String(posts)] },
+  "instagram-videos-listen": { label: "Listen to Instagram videos", argv: ({ gym, max }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--listen", "--max", String(max)] },
   // What wins (2026-11-09): the vision model reads each picture in the gym's history once (format, subject, backdrop, pose…); one call per unread picture under the confirmed cap.
   "creatives-read": { label: "Read the creatives", argv: ({ gym, max }) => [CREATIVES_SCRIPT, "--brand-dir", brandDir(gym), "--max", String(max)] },
   // Every gym at once (2026-11-10): each account pulled again with its delivered ads' pictures (read-only on Meta, no model call), and every gym's unread pictures read under one cap.
@@ -554,6 +558,38 @@ function acceptWebsite(gym, body) {
   const profile = edit(readJsonFile(pf) || {}, (t) => changes.push(t));
   writeWhole(pf, JSON.stringify(profile, null, 2) + "\n");
   return { ok: true, added, skipped, changes };
+}
+
+/**
+ * The gym's Instagram videos (instagram-videos.mjs), sorted for an offer when one is given: each with what the agent
+ * said, the owner's move, whether it is in, and its flags with the second they happen.
+ */
+function igVideosView(gym, { offer = "", audience = "" } = {}) {
+  const dir = brandDir(gym), lib = readIgVideos(dir), profile = readJsonFile(join(dir, "gym-profile.json")) || {}, base = `/files/brands/${gym}/${IGV_DIR}`;
+  let rows = []; try { rows = allRows(dir); } catch {}
+  const sorted = offer ? Object.fromEntries(videosForOffer(dir, { offer, audience, rows }).map((r) => [r.id, r])) : {};
+  const running = (k) => [...runs.values()].find((r) => !r.done && r.kind === k && r.gym === gym)?.id || null;
+  const unread = igToRead(lib).length;
+  const words = listBatches(gym)[0]?.words || {};
+  return {
+    handle: lib.handle || profile.social?.instagram || "", account: lib.account, read_at: lib.read_at, posts_read: lib.posts_read ?? null, meta_ready: !!metaConfig({ gym }).token, ffmpeg: hasFfmpeg(),
+    default_posts: DEFAULT_POSTS, max_posts: MAX_POSTS, usd_per_video: IGV_USD, max_listen: IGV_MAX_LISTEN, unread, offer, audience,
+    offers: [...new Set([words.offer, ...readWordings(dir).map((w) => w.text)].filter(Boolean))], last: { offer: words.offer || "", audience: words.audience || "" },
+    reading: running("instagram-videos-read"), listening: running("instagram-videos-listen"),
+    videos: lib.videos.filter((v) => !v.hidden).map((v) => ({ id: v.id, post: v.post, taken: v.taken, caption: (v.caption || "").slice(0, 400), likes: v.likes, comments: v.comments, product: v.product,
+      seconds: v.seconds ?? null, w: v.w ?? null, h: v.h ?? null, sound: v.sound ?? null, from: v.from || null, no_file: v.no_file || null, read_error: v.read_error || null, skip: v.skip || null,
+      thumb: v.thumb ? `${base}/${v.thumb}` : null, url: v.file ? `${base}/${v.file}` : null, frames: v.read?.frames ? `${base}/frames/${v.read.frames}` : null,
+      read: v.read ? { shows: v.read.shows || "", music: !!v.read.music, to_camera: !!v.read.to_camera, who: v.read.who || null, said: (v.read.phrases || []).filter((x) => x.kind !== "lyrics").map((x) => x.text).join(" ").slice(0, 600), screen: [...new Set((v.read.screen || []).map((x) => x.text))].slice(0, 12) } : null,
+      flags: sorted[v.id]?.flags || igFlagsOf(v), fit: sorted[v.id] ? { fit: sorted[v.id].fit, why: sorted[v.id].why, agent: sorted[v.id].agent, choice: sorted[v.id].choice, in: sorted[v.id].in, used: sorted[v.id].used, named: sorted[v.id].named } : null,
+      used: (sorted[v.id]?.used || igUses(v, rows)).map((u) => ({ how: u.how, batch: u.batch || null, folder: u.folder || null, ad_id: u.ad_id || null, name: u.name || null, adset: u.adset || null, offer: u.offer || null, on_meta: !!u.on_meta, running: !!u.running, status: u.status || null, leads: u.leads ?? null, spend: u.spend ?? null, cost_per_lead: u.cost_per_lead ?? null })) })),
+    uses_checked: lib.uses_checked || null,
+  };
+}
+
+/** Copy the owner wrote that says a season or holiday word: kept (his word), and said once (2026-12-18). */
+function seasonWarning(d, offer) {
+  const w = seasonsIn(`${d.message || ""} ${d.headline || ""} ${d.description || ""}`).filter((x) => !String(offer || "").toLowerCase().includes(x.toLowerCase()));
+  return w.length ? [`Kept, and it says ${w.map((x) => `"${x}"`).join(", ")}: a season or holiday word ties the ad to a time of year. Change it if the ad will run past then.`] : [];
 }
 
 // The Instagram reading (read-instagram.mjs): photos only, filed the website's way with the post's address as
@@ -1413,6 +1449,7 @@ function allowedFile(rel) {
   else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === "onboarding" && ["website", "instagram"].includes(parts[3]) && (IMAGE_EXT.has(ext) || (ext === ".svg" && parts[3] === "website" && parts[4] === "logos"))) base = join(BRANDS, parts[1], "onboarding", parts[3]);
   else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === "footage" && parts.length === 6 && ((parts[4] === "frames" && IMAGE_EXT.has(ext)) || (parts[4] === "cuts" && /^cut-\d+\.(mp4|jpg)$/.test(parts[5])))) base = join(BRANDS, parts[1], "footage"); // a shoot's frame sheets and its finished cuts (never the raw footage)
   else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === HELD_DIR && parts.length === 4 && /^u-[0-9a-f]{10}\.jpg$/.test(parts[3])) base = join(BRANDS, parts[1], HELD_DIR); // a waiting video's poster frame (2026-11-24); the video itself is not served until it is an ad
+  else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === IGV_DIR && parts.length === 5 && ((["thumbs", "frames"].includes(parts[3]) && IMAGE_EXT.has(ext)) || (parts[3] === "files" && /^ig-[\w-]+\.mp4$/.test(parts[4])))) base = join(BRANDS, parts[1], IGV_DIR); // the gym's own Instagram videos (2026-12-18): what it already posted publicly
   else if (parts[0] === "swipe" && parts.length >= 3 && (ext === ".html" || IMAGE_EXT.has(ext))) base = SWIPE;
   if (!base) return null;
   const abs = parts[0] === "brands" ? join(base, ...parts.slice(parts[2] === "onboarding" ? 4 : 3)) : join(SWIPE, ...parts.slice(1));
@@ -2379,6 +2416,31 @@ const server = createServer(async (req, res) => {
     // file, raw bytes (told by its first bytes; a MOV re-wrapped as MP4, nothing re-encoded; the same content never twice);
     // DELETE /videos/held/{id} — off the list, to _trash; POST /videos/add { ids, kind, offer, locations, audience?,
     // titles?, consent? } — the ticked videos as ONE new batch of ads (footage-video.mjs → addHeld). No model, no spend.
+    // /api/client/{gym}/instagram/videos — the gym's own Instagram videos (instagram-videos.mjs, 2026-12-18): GET ?offer=&audience=
+    // (sorted for that offer when given); PUT …/{id}/file — the owner's file for a post Instagram gave no download for
+    // (raw bytes; a MOV re-wrapped, nothing re-encoded); POST …/choose { offer, id, choice: in | out | null } — his one click.
+    const igv = p.match(/^\/api\/client\/([^/]+)\/instagram\/videos(?:\/(choose)|\/(ig-[\w-]{1,80})\/file)?$/);
+    if (igv) {
+      const [, gym, choose, vid] = igv;
+      if (!okSlug(gym) || !existsSync(join(brandDir(gym), "gym-profile.json"))) return json(res, 400, { error: "bad gym" });
+      const q = (k) => String(url.searchParams.get(k) || "").trim().slice(0, 120);
+      try {
+        if (!choose && !vid && req.method === "GET") return json(res, 200, igVideosView(gym, { offer: q("offer"), audience: q("audience") }));
+        if (vid && req.method === "PUT") {
+          if (!hasFfmpeg()) return json(res, 409, { error: "videos need ffmpeg on this Mac: run `brew install ffmpeg` once in Terminal" });
+          if ([...runs.values()].some((r) => !r.done && r.gym === gym && /^instagram-videos-/.test(r.kind))) return json(res, 409, { error: "the Instagram videos are being read now: wait for it to end, or stop it" });
+          let buf; try { buf = await readRaw(req, IGV_MAX_BYTES); } catch (e) { return json(res, e.status || 400, { error: e.message }); }
+          let name = ""; try { name = decodeURIComponent(String(req.headers["x-original-name"] || "")); } catch {}
+          dropVideoFile(brandDir(gym), vid, buf, { name });
+          return json(res, 200, igVideosView(gym, { offer: q("offer"), audience: q("audience") }));
+        }
+        if (choose && req.method === "POST") {
+          const body = await readBody(req), offer = String(body.offer || "").trim();
+          chooseVideo(brandDir(gym), { offer, id: String(body.id || ""), choice: body.choice ?? null });
+          return json(res, 200, igVideosView(gym, { offer, audience: String(body.audience || "").trim() }));
+        }
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
     const hvm = p.match(/^\/api\/client\/([^/]+)\/videos\/(held|add)(?:\/([^/]{1,200}))?$/);
     if (hvm) {
       const [, gym, what, last] = hvm;
@@ -2591,14 +2653,14 @@ const server = createServer(async (req, res) => {
         if (cid === "layout" && req.method === "POST") { const r = await relayoutCopies(out); return view({ layout: r }); }
         // The owner's one click: keep the recommended drafts of a kind.
         if (cid === "recommended" && req.method === "POST") { const { kind = "copy" } = await readBody(req); if (!kindOk(kind)) return json(res, 400, { error: "kind is copy or headline" }); const recs = keepRecommended(out, kind); return view({ kept_now: recs.map((d) => d.id) }); }
-        if (!cid && req.method === "POST") { const { kind = "copy", message, headline, description } = await readBody(req); if (!kindOk(kind)) return json(res, 400, { error: "kind is copy or headline" }); mkdirSync(out, { recursive: true }); const d = addCopy(out, { kind, message, headline, description }, { offer: brief.offer, profile, offerDoc, locations: brief.locations || [] }); return view({ added: 1, draft: d }); }
+        if (!cid && req.method === "POST") { const { kind = "copy", message, headline, description } = await readBody(req); if (!kindOk(kind)) return json(res, 400, { error: "kind is copy or headline" }); mkdirSync(out, { recursive: true }); const d = addCopy(out, { kind, message, headline, description }, { offer: brief.offer, profile, offerDoc, locations: brief.locations || [] }); return view({ added: 1, draft: d, warnings: seasonWarning(d, brief.offer) }); }
         if (cid && req.method === "PUT") {
           const b = await readBody(req), was = ((readJsonFile(join(out, "copy.json")) || {}).drafts || []).find((x) => x.id === cid) || null;
           const d = decideCopy(out, cid, { status: b.status, message: b.message, headline: b.headline, description: b.description }, { offer: brief.offer, profile, offerDoc, locations: brief.locations || [] });
           // An edit that swapped a phrase for a phrase is offered back as a rule for the gym (2026-11-28), with what the rule would touch.
           const edited = was && [b.message, b.headline, b.description].some((x) => x != null);
           const suggest_rules = edited ? adWordSuggestions([b.message != null ? was.message : null, b.headline != null ? was.headline : null, b.description != null ? was.description : null], [d.message, d.headline, d.description], profile, { offer: brief.offer, areas: brief.locations || [] }).map((r) => ({ ...r, spoken: false, touches: ruleTouches(gym, r.avoid, { out, except: cid }) })) : [];
-          return view({ draft: d, suggest_rules });
+          return view({ draft: d, suggest_rules, warnings: [b.message, b.headline, b.description].some((x) => x != null) ? seasonWarning(d, brief.offer) : [] });
         }
       } catch (e) { return json(res, e.code === 190 || e.trace ? 502 : 400, { error: scrubTokens(e.message) }); }
     }
@@ -3107,6 +3169,25 @@ const server = createServer(async (req, res) => {
         if (!Number.isInteger(posts) || posts < 25 || posts > MAX_POSTS) return json(res, 400, { error: `how many posts to read must be 25 to ${MAX_POSTS}` });
         if (!metaConfig({ gym: body.gym }).token) return json(res, 409, { error: "the Meta link is not set up yet (Meta link page): Instagram is read through it" });
         const run = startRun(kind, { gym: body.gym, handle, posts });
+        return json(res, 200, { id: run.id, label: run.label });
+      }
+      if (kind === "instagram-videos-read" || kind === "instagram-videos-listen") {
+        if (!okSlug(body.gym) || !existsSync(join(brandDir(body.gym), "gym-profile.json"))) return json(res, 400, { error: "reading Instagram videos needs a client with a profile" });
+        if ([...runs.values()].some((r) => !r.done && r.gym === body.gym && /^instagram-videos-/.test(r.kind))) return json(res, 409, { error: "this gym's Instagram videos are being read now: wait for it to end, or stop it" });
+        if (!hasFfmpeg()) return json(res, 409, { error: "videos need ffmpeg on this Mac: run `brew install ffmpeg` once in Terminal" });
+        if (kind === "instagram-videos-read") {
+          const handle = cleanHandle(body.handle);
+          if (!handle) return json(res, 400, { error: "give the gym's Instagram handle (letters, digits, dots and underscores)" });
+          const posts = body.posts == null ? DEFAULT_POSTS : body.posts;
+          if (!Number.isInteger(posts) || posts < 25 || posts > MAX_POSTS) return json(res, 400, { error: `how many posts to read must be 25 to ${MAX_POSTS}` });
+          if (!metaConfig({ gym: body.gym }).token) return json(res, 409, { error: "the Meta link is not set up yet (Meta link page): Instagram is read through it" });
+          const run = startRun(kind, { gym: body.gym, handle, posts });
+          return json(res, 200, { id: run.id, label: run.label });
+        }
+        // Listening is automatic (the owner, 2026-12-18: about US$0.01 a video, no approval needed): no confirmation asked.
+        const unread = igToRead(readIgVideos(brandDir(body.gym))).length, max = Math.min(unread, IGV_MAX_LISTEN);
+        if (!unread) return json(res, 400, { error: "every video with a file has been listened to already: nothing to do" });
+        const run = startRun(kind, { gym: body.gym, max });
         return json(res, 200, { id: run.id, label: run.label });
       }
       if (kind === "creatives-read") {

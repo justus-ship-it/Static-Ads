@@ -130,9 +130,27 @@ export function copyRules(profile, offerDoc = null) {
 const PRICE = /(\$|S\$|SGD|USD|NT\$|NTD|TWD|新台幣)\s?\d|\b\d+(\.\d+)?\s?(dollars|bucks)\b|\bper (week|month|session)\b|\d+(,\d{3})*(\.\d+)?\s?(元|塊)(?![a-z])/i;
 /** A weight-loss number, in English or Chinese: lose 5 kg; 瘦5公斤, 減掉3公斤, 瘦了2吋, 體脂降5%, 5%體脂. */
 const WEIGHT = /\b(lose|drop|shed)\s+\d+\s?(kg|lbs?|pounds|kilos)\b|(瘦|減|掉|甩|少)\s?(了|掉|下)?\s?\d+(\.\d+)?\s?(公斤|kg|斤|公分|吋|寸)|\d+(\.\d+)?\s?%\s?(的)?體脂|體脂[^。！？\n]{0,4}\d+(\.\d+)?\s?%/i;
-/** Why a draft cannot go on an ad. Empty = fine. */
-export function copyProblems(d, { offer, rules, kind = null }) {
+export const PRICE_RE = PRICE, WEIGHT_RE = WEIGHT;
+/**
+ * Season and holiday words (2026-12-18, the owner: a past year is always refused; season words are dropped from the
+ * agent's drafts and only warned on in copy he writes himself, since he keeps some on purpose). Shared with the
+ * Instagram videos' flags (instagram-videos.mjs).
+ */
+export const SEASON_WORDS = ["今年", "去年", "明年", "新年", "過年", "春節", "農曆年", "聖誕", "耶誕", "跨年", "情人節", "母親節", "父親節", "中秋", "端午", "暑假", "寒假", "開學", "雙11", "雙十一", "雙12", "夏天", "夏季", "冬天", "冬季", "春天", "春季", "秋天", "秋季",
+  "this year", "last year", "next year", "new year", "christmas", "xmas", "chinese new year", "cny", "lunar new year", "valentine", "valentine's", "mother's day", "father's day", "mid-autumn", "hari raya", "deepavali", "black friday", "halloween", "summer", "winter", "spring", "autumn", "school holidays", "11.11", "12.12"];
+const SEASON_RE = new RegExp(SEASON_WORDS.map((w) => /^[a-z]/i.test(w) ? `(?<![a-z])${w.replace(/[.*+?^${}()|[\]\\']/g, "\\$&")}(?![a-z])` : w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
+/** The season and holiday words a text says, as written. */
+export const seasonsIn = (text) => [...new Set([...String(text || "").matchAll(SEASON_RE)].map((m) => m[0]))];
+/** The years (2000–2099) a text names. */
+export const yearsIn = (text) => [...String(text || "").matchAll(/(?<!\d)(20\d{2})(?!\d)/g)].map((m) => m[1]);
+/** The years before this one a text names (always refused on an ad). */
+export const pastYearsIn = (text, now = new Date()) => [...new Set(yearsIn(text).filter((y) => Number(y) < now.getFullYear()))];
+/** Why a draft cannot go on an ad. Empty = fine. `seasons`: a season or holiday word is a problem too (the agent's drafts). */
+export function copyProblems(d, { offer, rules, kind = null, seasons = false, now = new Date() }) {
   const k = kind || kindOf(d), e = [], all = `${d.message} ${d.headline} ${d.description}`;
+  const past = pastYearsIn(all, now); if (past.length) e.push(`a past year (${past.join(", ")})`);
+  // A season word the offer itself carries ("六週夏季甩肉挑戰") is the owner's name for it, never a problem.
+  if (seasons) { const w = seasonsIn(all).filter((x) => !String(offer || "").toLowerCase().includes(x.toLowerCase())); if (w.length) e.push(`a season or holiday word (${w.join(", ")})`); }
   if (k === "copy" && !d.message) e.push("no primary text"); if (k === "headline" && !d.headline) e.push("no headline");
   if (d.message.length > LIMITS.message) e.push(`primary text over ${LIMITS.message} characters`);
   if (d.headline.length > LIMITS.headline) e.push(`headline over ${LIMITS.headline} characters`);
@@ -300,7 +318,7 @@ export async function draftCopy({ brandDir, batchDir, kind = "copy", offer, audi
       const d = kind === "headline"
         ? { message: "", headline: norm(raw.headline, LIMITS.headline + 50), description: norm(raw.description, LIMITS.description + 50) }
         : { message: norm(raw.message, LIMITS.message + 200), headline: "", description: "" };
-      const problems = copyProblems(d, { offer, rules, kind });
+      const problems = copyProblems(d, { offer, rules, kind, seasons: true });
       const label = (kind === "headline" ? d.headline : d.message.split("\n")[0]).slice(0, 60);
       if (problems.length) { dropped.push({ headline: label, why: problems.join("; ") }); continue; }
       const k = shape(d); if (have.has(k)) { dropped.push({ headline: label, why: "reads like one already here" }); continue; }

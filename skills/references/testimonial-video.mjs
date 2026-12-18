@@ -248,7 +248,7 @@ export async function draftTestimonialCopy({ brandDir, batchDir, only = null, co
       ];
       const pass = [];
       for (const d of fresh) {
-        const errs = [...copyProblems(d, { offer, rules, kind: d.kind }), ...testimonialProblems(d, reading)];
+        const errs = [...copyProblems(d, { offer, rules, kind: d.kind, seasons: true }), ...testimonialProblems(d, reading)];
         if (errs.length) { dropped.push({ text: d.message || d.headline, reason: errs.join("; ") }); continue; }
         pass.push(d);
       }

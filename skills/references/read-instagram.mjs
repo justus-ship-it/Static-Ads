@@ -51,12 +51,12 @@ export async function discoveryAccount(client) {
 
 const MEDIA_FIELDS = "id,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}";
 /** The latest `posts` posts of @handle, 25 a call, as Business Discovery pages them. */
-export async function discoverPosts(client, asker, handle, { posts = DEFAULT_POSTS } = {}) {
+export async function discoverPosts(client, asker, handle, { posts = DEFAULT_POSTS, fields = MEDIA_FIELDS } = {}) {
   const out = [];
   let after = null, account = null, calls = 0;
   while (out.length < posts) {
     const n = Math.min(PAGE, posts - out.length);
-    const media = `media${after ? `.after(${after})` : ""}.limit(${n}){${MEDIA_FIELDS}}`;
+    const media = `media${after ? `.after(${after})` : ""}.limit(${n}){${fields}}`;
     let r;
     try { r = await client.get(asker.id, { fields: `business_discovery.username(${handle}){username,name,followers_count,media_count,${media}}` }); }
     catch (e) {

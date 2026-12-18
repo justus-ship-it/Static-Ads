@@ -1,0 +1,234 @@
+// A gym's Instagram videos for an offer (instagram-videos.mjs). No Meta, no model: a fake Graph client and fake
+// listening; ffmpeg makes the test videos, served from memory to the reader.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { videosOf, squash, durationIn, programmesIn, fitFor, flagsOf, frameTimes, readInstagramVideos, readLibrary, writeLibrary, dropVideoFile, listenVideos, chooseVideo, videosForOffer, usedIn, findUses, IGV_DIR } from "./instagram-videos.mjs";
+import { fingerprint, sameFootage } from "./video-match.mjs";
+import { copyProblems, copyRules, seasonsIn, pastYearsIn } from "./draft-copy.mjs";
+
+const clip = (file, { w = 720, h = 1280, seconds = 3, mov = false } = {}) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=${w}x${h}:rate=10:duration=${seconds}`,
+  "-f", "lavfi", "-i", `sine=frequency=300:duration=${seconds}`, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", ...(mov ? ["-f", "mov"] : []), file]);
+const gym = () => { const root = mkdtempSync(join(tmpdir(), "igv-")), dir = join(root, "brands", "test-gym"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "gym-profile.json"), JSON.stringify({ schema: 3, gym: "test-gym", display_name: "Test Gym", social: { instagram: "testgym" } })); return { root, dir }; };
+const NOW = new Date("2026-12-18T04:00:00Z");
+const said = (text, start = 1, end = 3) => ({ text, start, end, kind: "speech" });
+
+test("IV1 the rules: videos in a list of posts, the offer's words, the fit and the flags", () => {
+  // every video post, and each video of a carousel; photos left out
+  const posts = [
+    { id: "1", media_type: "VIDEO", media_product_type: "REELS", permalink: "https://www.instagram.com/reel/AbC1/", timestamp: "2026-12-01T00:00:00+0000", caption: "hi", like_count: 12, media_url: "https://cdn/1.mp4", thumbnail_url: "https://cdn/1.jpg" },
+    { id: "2", media_type: "IMAGE", permalink: "https://www.instagram.com/p/Ph1/", media_url: "https://cdn/2.jpg" },
+    { id: "3", media_type: "CAROUSEL_ALBUM", permalink: "https://www.instagram.com/p/Car9/", timestamp: "2026-11-01T00:00:00+0000", children: { data: [{ id: "3a", media_type: "IMAGE", media_url: "x" }, { id: "3b", media_type: "VIDEO", media_url: "https://cdn/3b.mp4" }, { id: "3c", media_type: "VIDEO" }] } },
+  ];
+  const v = videosOf(posts);
+  assert.deepEqual(v.map((x) => x.id), ["ig-AbC1", "ig-Car9-1", "ig-Car9-2"]);
+  assert.equal(v[0].likes, 12); assert.equal(v[0].product, "REELS"); assert.equal(v[1].in_post, 2); assert.equal(v[2].of, 3); assert.equal(v[2].url, null);
+
+  // words compared the way they are written two ways
+  assert.equal(squash("六週 精實體態計劃"), squash("6週精實體態計畫"));
+  assert.equal(squash("六周"), squash("6週"));
+  assert.deepEqual(durationIn("40天川字肌計畫"), ["40d"]); assert.deepEqual(durationIn("a six-week challenge"), ["6w"]); assert.deepEqual(durationIn("六週"), ["6w"]);
+  assert.deepEqual(programmesIn("報名我們的男性線條挑戰！還有40天川字肌計畫"), ["40天川字肌計畫"]);
+  assert.deepEqual(programmesIn("join the 6 Week Body Reset Challenge today"), ["6 Week Body Reset Challenge"]);
+
+  const offer = "六週精實體態計畫", offers = [offer, "40天川字肌計畫", "男性線條挑戰計畫"];
+  const vid = (phrases, screen = [], extra = {}) => ({ id: "x", seconds: 20, read: { phrases, screen, ...extra } });
+  assert.equal(fitFor({ id: "x" }, { offer }).fit, "unread");
+  assert.equal(fitFor(vid([said("快來參加六週精實體態計劃")]), { offer, offers }).fit, "this", "計劃 is 計畫");
+  assert.equal(fitFor(vid([], [{ text: "精實體態計畫", start: 0, end: 2 }]), { offer, offers }).fit, "this", "the programme without its length, on screen");
+  let f = fitFor(vid([said("40天川字肌計畫開跑")]), { offer, offers });
+  assert.equal(f.fit, "other"); assert.match(f.why, /another offer: 40天川字肌計畫/);
+  assert.equal(fitFor(vid([said("八週挑戰開始")]), { offer, offers }).fit, "other", "another length");
+  f = fitFor(vid([said("男生們一起來練")]), { offer, audience: "女性", offers });
+  assert.equal(f.fit, "other"); assert.match(f.why, /speaks to men/);
+  f = fitFor(vid([said("每天練45分鐘就夠")]), { offer, offers });
+  assert.equal(f.fit, "general"); assert.match(f.why, /names no offer/);
+  assert.equal(fitFor(vid([{ text: "40天川字肌計畫", start: 0, end: 3, kind: "lyrics" }]), { offer, offers }).fit, "general", "a song's words are not the video's");
+  assert.equal(fitFor({ ...vid([said("練起來")]), caption: "報名 40天川字肌計畫" }, { offer, offers }).fit, "general", "the caption is not in the ad");
+  assert.match(fitFor({ ...vid([said("練起來")]), caption: "報名 40天川字肌計畫" }, { offer, offers }).why, /caption names 40天川字肌計畫/);
+
+  // flags, each with where and when; never on a song's words
+  const flags = flagsOf(vid([said("2025年最後一次機會", 2, 4), said("今年過年前一起練", 5, 7), said("先來免費體驗課", 8, 9), said("我瘦了5公斤", 10, 12), { text: "summer 2025", start: 13, end: 14, kind: "lyrics" }], [{ text: "全台最強 2026", start: 15, end: 16 }, { text: "只要NT$999", start: 17, end: 18 }]), { now: NOW });
+  const kinds = flags.map((x) => `${x.kind}:${x.words}`);
+  for (const k of ["year:2025", "season:今年", "season:過年", "trial:免費", "trial:體驗課", "weight:瘦了5公斤", "country:全台", "year:2026", "price:NT$999"]) assert.ok(kinds.includes(k), `${k} in ${kinds.join(" | ")}`);
+  assert.ok(!kinds.some((k) => /summer/.test(k)), "lyrics are not flagged");
+  const y = flags.find((x) => x.words === "2025"); assert.equal(y.where, "said"); assert.equal(y.start, 2); assert.equal(y.note, "a past year");
+  assert.equal(flags.find((x) => x.words === "2026").note, "this year"); assert.equal(flags.find((x) => x.words === "2026").where, "on screen");
+  assert.ok(flagsOf(vid([], [], { before_after: true })).some((x) => x.kind === "before_after"), "before-and-after as the frames show it");
+  assert.deepEqual(flagsOf({ id: "x" }), []);
+
+  // frames read: one every 1.5 s, never more than 24, spread over the video
+  assert.equal(frameTimes(6).length, 4); assert.equal(frameTimes(120).length, 24); assert.ok(frameTimes(120).at(-1) < 120);
+
+  // the copy rule: a past year always refused; season words refused in the agent's drafts only, never the offer's own
+  const rules = copyRules({});
+  const d = (message) => ({ message, headline: "", description: "" });
+  assert.ok(copyProblems(d(`${offer} 2025 回來了`), { offer, rules, kind: "copy", now: NOW }).some((p) => /past year \(2025\)/.test(p)));
+  assert.deepEqual(copyProblems(d(`${offer} 2026 開跑`), { offer, rules, kind: "copy", now: NOW }), [], "this year is not a past year");
+  assert.deepEqual(copyProblems(d(`今年一起完成${offer}`), { offer, rules, kind: "copy", now: NOW }), [], "the owner's own copy may say a season word");
+  assert.ok(copyProblems(d(`今年一起完成${offer}`), { offer, rules, kind: "copy", now: NOW, seasons: true }).some((p) => /season or holiday word \(今年\)/.test(p)));
+  assert.deepEqual(copyProblems(d("報名六週夏季甩肉挑戰"), { offer: "六週夏季甩肉挑戰", rules, kind: "copy", now: NOW, seasons: true }), [], "a season word the offer carries is the offer's name");
+  assert.deepEqual(seasonsIn("我三年前開始運動"), [], "years ago is not a season"); assert.deepEqual(pastYearsIn("since 2019, now 2026", NOW), ["2019"]);
+});
+
+test("IV2 reading the videos: downloads, the gym's own media, the owner's file, a re-read keeps what is known", async () => {
+  const { root, dir } = gym();
+  try {
+    const a = join(root, "a.mp4"), b = join(root, "b.mp4"), mov = join(root, "c.mov"); clip(a); clip(b, { seconds: 4 }); clip(mov, { mov: true });
+    const files = { "https://cdn/a.mp4": readFileSync(a), "https://cdn/b-owned.mp4": readFileSync(b), "https://cdn/a.jpg": Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]) };
+    const fetchImpl = async (url) => files[url] ? { ok: true, status: 200, arrayBuffer: async () => files[url] } : { ok: false, status: 404 };
+    let likes = 5;
+    const posts = () => [
+      { id: "m1", media_type: "VIDEO", media_product_type: "REELS", permalink: "https://www.instagram.com/reel/One1/", timestamp: "2026-12-10T00:00:00+0000", caption: "first", like_count: likes, media_url: "https://cdn/a.mp4", thumbnail_url: "https://cdn/a.jpg" },
+      { id: "m2", media_type: "VIDEO", media_product_type: "REELS", permalink: "https://www.instagram.com/reel/Two2/", timestamp: "2026-12-09T00:00:00+0000", caption: "licensed music, owned media has it" },
+      { id: "m3", media_type: "VIDEO", media_product_type: "REELS", permalink: "https://www.instagram.com/reel/Three3/", timestamp: "2026-12-08T00:00:00+0000", caption: "no download anywhere" },
+      { id: "m4", media_type: "IMAGE", permalink: "https://www.instagram.com/p/Pic4/", media_url: "https://cdn/p.jpg" },
+    ];
+    const asked = [];
+    const client = {
+      list: async () => [{ id: "pg", name: "Strategym", instagram_business_account: { id: "ask1", username: "strategym" } }],
+      get: async (id, params) => {
+        asked.push(id);
+        if (id === "ask1") { assert.match(params.fields, /caption,like_count/); return { business_discovery: { username: "testgym", name: "Test Gym", followers_count: 900, media_count: 4, media: { data: posts() } } }; }
+        if (id === "m2") return { media_url: "https://cdn/b-owned.mp4" };
+        if (id === "m3") return { id: "m3" };
+        throw new Error("unexpected " + id);
+      },
+    };
+    const r = await readInstagramVideos({ gymDir: dir, handle: "@testgym", client, fetchImpl, log: () => {}, now: NOW });
+    assert.equal(r.added, 3); assert.equal(r.fetched, 2); assert.equal(r.owned, 1); assert.equal(r.missing, 1);
+    let lib = readLibrary(dir);
+    assert.deepEqual(lib.videos.map((v) => v.id), ["ig-One1", "ig-Two2", "ig-Three3"], "newest first, photos left out");
+    const [one, two, three] = lib.videos;
+    assert.equal(one.file, "files/ig-One1.mp4"); assert.equal(one.from, "discovery"); assert.equal(one.w, 720); assert.equal(one.h, 1280); assert.ok(one.sound); assert.equal(one.likes, 5); assert.equal(one.thumb, "thumbs/ig-One1.jpg");
+    assert.equal(two.from, "owned", "asked again as the gym's own media"); assert.equal(two.seconds, 4); assert.ok(two.thumb, "a poster frame when Instagram gives none");
+    assert.equal(three.file, null); assert.match(three.no_file, /drop the video file here/);
+    assert.ok(!asked.includes("m1"), "a post with a download is not asked again");
+
+    // the owner's file for the one with no download: a MOV re-wrapped, nothing re-encoded
+    const dropped = dropVideoFile(dir, "ig-Three3", readFileSync(mov), { name: "from the gym.mov" });
+    assert.equal(dropped.file, "files/ig-Three3.mp4"); assert.equal(dropped.from, "owner"); assert.equal(dropped.no_file, undefined);
+    assert.ok(existsSync(join(dir, IGV_DIR, "files", "ig-Three3.mp4")));
+    assert.throws(() => dropVideoFile(dir, "ig-Three3", Buffer.from("not a video at all")), /MP4 or a MOV/);
+    assert.throws(() => dropVideoFile(dir, "ig-Nope", readFileSync(a)), /no such Instagram video/);
+
+    // a reading and a decision survive a re-read; the likes are brought up to date; nothing is downloaded twice
+    lib = readLibrary(dir); lib.videos[0].read = { phrases: [], screen: [] }; writeLibrary(dir, lib);
+    chooseVideo(dir, { offer: "六週精實體態計畫", id: "ig-One1", choice: "out" });
+    likes = 50; asked.length = 0;
+    const again = await readInstagramVideos({ gymDir: dir, handle: "testgym", client, fetchImpl, log: () => {}, now: NOW });
+    assert.equal(again.added, 0); assert.equal(again.fetched, 0); assert.equal(again.missing, 0);
+    lib = readLibrary(dir);
+    assert.equal(lib.videos[0].likes, 50); assert.ok(lib.videos[0].read, "the reading is kept"); assert.equal(lib.videos[2].from, "owner", "the owner's file is kept");
+    assert.equal(lib.choices[squash("六週精實體態計畫")].videos["ig-One1"], "out");
+    assert.ok(!asked.includes("m2") && !asked.includes("m3"));
+    // a dropped file replaces an old one, set aside, and its reading goes with the old file
+    lib.videos[2].read = { phrases: [], screen: [] }; writeLibrary(dir, lib);
+    dropVideoFile(dir, "ig-Three3", readFileSync(a));
+    assert.equal(readLibrary(dir).videos[2].read, undefined); assert.ok(existsSync(join(dir, IGV_DIR, "_replaced")));
+    await assert.rejects(readInstagramVideos({ gymDir: dir, handle: "not a handle!", client, fetchImpl, log: () => {} }), /not an Instagram handle/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("IV3 listened to and sorted for the owner's offer: his moves, and a video used for another offer", async () => {
+  const { root, dir } = gym();
+  try {
+    mkdirSync(join(dir, IGV_DIR, "files"), { recursive: true });
+    const mk = (id, seconds = 6) => { clip(join(dir, IGV_DIR, "files", `${id}.mp4`), { seconds }); return { id, file: `files/${id}.mp4`, seconds, taken: "2026-12-01" }; };
+    writeLibrary(dir, { handle: "testgym", videos: [mk("ig-A"), mk("ig-B"), mk("ig-C"), mk("ig-D"), { id: "ig-E", file: null, no_file: "drop it" }, { ...mk("ig-F"), seconds: 2093 }] });
+    writeFileSync(join(dir, "ad-wordings.json"), JSON.stringify({ wordings: [{ text: "40天川字肌計畫" }] }));
+    const heard = { "ig-A.mp4": [said("快來參加六週精實體態計畫")], "ig-B.mp4": [said("40天川字肌計畫開跑")], "ig-C.mp4": [said("2025年最後機會", 1, 2)], "ig-D.mp4": [said("今天也要練", 0, 1)] };
+    let sheets = 0;
+    const models = {
+      listen: async (file) => ({ phrases: heard[file.split("/").pop()] || [], music: false, sounds: "room" }),
+      look: async (sheet, n) => { sheets++; assert.ok(existsSync(sheet), "a sheet of the frames"); assert.equal(n, 4); return { text: sheet.includes("ig-D") ? [{ frame: 2, words: "過年前報名" }, { frame: 99, words: "not a frame" }] : [], shows: "a class", to_camera: true, people: 3, who: "women", before_after: false }; },
+    };
+    const r = await listenVideos({ gymDir: dir, models, log: () => {} });
+    assert.equal(r.read, 4); assert.equal(sheets, 4, "the one with no file is not read, nor the 35-minute one");
+    assert.match(readLibrary(dir).videos.find((v) => v.id === "ig-F").skip, /longer than 15 minutes/);
+    const d = readLibrary(dir).videos.find((v) => v.id === "ig-D");
+    assert.deepEqual(d.read.screen.map((x) => [x.text, x.frame]), [["過年前報名", 2]], "on-screen words with the frame they are on; a frame that is not there is dropped");
+    assert.ok(d.read.screen[0].start >= 0 && d.read.screen[0].end <= 6);
+    assert.equal((await listenVideos({ gymDir: dir, models, log: () => {} })).read, 0, "nothing read twice");
+
+    const offer = "六週精實體態計畫";
+    let rows = Object.fromEntries(videosForOffer(dir, { offer, audience: "女性", now: NOW }).map((x) => [x.id, x]));
+    assert.equal(rows["ig-A"].fit, "this"); assert.ok(rows["ig-A"].in);
+    assert.equal(rows["ig-B"].fit, "other"); assert.ok(!rows["ig-B"].in); assert.equal(rows["ig-B"].agent, "out");
+    assert.equal(rows["ig-C"].fit, "general"); assert.ok(rows["ig-C"].in); assert.deepEqual(rows["ig-C"].flags.map((x) => x.words), ["2025"]);
+    assert.ok(rows["ig-D"].flags.some((x) => x.words === "過年" && x.where === "on screen"));
+    assert.ok(!rows["ig-E"].in, "a video with no file is never in"); assert.equal(rows["ig-E"].fit, "unread");
+    // the owner's one click each way, kept for this offer only; null puts it back to what the agent said
+    chooseVideo(dir, { offer, id: "ig-B", choice: "in" }); chooseVideo(dir, { offer, id: "ig-C", choice: "out" });
+    rows = Object.fromEntries(videosForOffer(dir, { offer, now: NOW }).map((x) => [x.id, x]));
+    assert.ok(rows["ig-B"].in); assert.equal(rows["ig-B"].choice, "in"); assert.ok(!rows["ig-C"].in);
+    assert.ok(!Object.fromEntries(videosForOffer(dir, { offer: "40天川字肌計畫", now: NOW }).map((x) => [x.id, x]))["ig-B"].choice, "another offer has its own moves");
+    chooseVideo(dir, { offer, id: "ig-C", choice: null });
+    assert.ok(Object.fromEntries(videosForOffer(dir, { offer, now: NOW }).map((x) => [x.id, x]))["ig-C"].in);
+    assert.throws(() => chooseVideo(dir, { offer, id: "ig-A", choice: "maybe" }), /in or out/);
+
+    // a general video already in another offer's batch: shown, not ticked, and said; in this offer's own batch it stays ticked
+    mkdirSync(join(dir, "outputs", "b-40"), { recursive: true });
+    writeFileSync(join(dir, "outputs", "b-40", "batch.json"), JSON.stringify({ offer: "40天川字肌計畫", ads: [{ folder: "101", offer: "40天川字肌計畫", video: { instagram: "ig-D" } }] }));
+    mkdirSync(join(dir, "outputs", "_set-aside"), { recursive: true });
+    writeFileSync(join(dir, "outputs", "_set-aside", "batch.json"), JSON.stringify({ ads: [{ video: { instagram: "ig-C" } }] }));
+    assert.deepEqual(usedIn(dir), { "ig-D": [{ batch: "b-40", offer: "40天川字肌計畫" }] }, "a set-aside folder does not count");
+    rows = Object.fromEntries(videosForOffer(dir, { offer, now: NOW }).map((x) => [x.id, x]));
+    assert.ok(!rows["ig-D"].in); assert.match(rows["ig-D"].why, /already in the b-40 batch for 40天川字肌計畫/); assert.equal(rows["ig-D"].used.length, 1);
+    chooseVideo(dir, { offer, id: "ig-D", choice: "in" });
+    assert.ok(Object.fromEntries(videosForOffer(dir, { offer, now: NOW }).map((x) => [x.id, x]))["ig-D"].in, "one click re-uses it for this offer");
+    assert.ok(Object.fromEntries(videosForOffer(dir, { offer: "40天川字肌計畫", now: NOW, batch: "b-40" }).map((x) => [x.id, x]))["ig-D"].in, "its own batch does not count against it");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("IV4 used before: the same footage found in the app's batches, an ad made from the post, a poster frame; the owner's four defaults", () => {
+  const { root, dir } = gym();
+  const lav = (file, src, { w = 720, h = 1280, seconds = 8, from = 0, scale = null } = {}) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `${src}=size=${w}x${h}:rate=10`, "-t", String(seconds), "-ss", String(from), "-vf", scale || "null", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", file]);
+  try {
+    const igd = join(dir, IGV_DIR, "files"); mkdirSync(igd, { recursive: true }); mkdirSync(join(dir, IGV_DIR, "thumbs"), { recursive: true });
+    lav(join(igd, "ig-Same.mp4"), "testsrc2", { seconds: 10 }); lav(join(igd, "ig-Other.mp4"), "mandelbrot", { seconds: 8 });
+    // an ad cut from ig-Same: three seconds in, re-encoded at another size, plus a different clip after it
+    const ob = join(dir, "outputs", "2026-12-17-old"); mkdirSync(join(ob, "101-v01-x-real-video"), { recursive: true }); mkdirSync(join(ob, "102-v02-x-real-video"), { recursive: true });
+    lav(join(ob, "101-v01-x-real-video", "v.mp4"), "testsrc2", { seconds: 10, from: 3, scale: "scale=1080:1920" });
+    lav(join(ob, "102-v02-x-real-video", "v.mp4"), "smptehdbars", { seconds: 6 });
+    writeFileSync(join(ob, "batch.json"), JSON.stringify({ offer: "六週精實體態計畫", ads: [{ folder: "101-v01-x-real-video", video_file: "101-v01-x-real-video/v.mp4", words: { offer: "六週精實體態計畫" } }, { folder: "102-v02-x-real-video", video_file: "102-v02-x-real-video/v.mp4", words: { offer: "六週精實體態計畫" } }] }));
+    const a = fingerprint(join(ob, "101-v01-x-real-video", "v.mp4")), b = fingerprint(join(igd, "ig-Same.mp4")), c = fingerprint(join(igd, "ig-Other.mp4"));
+    assert.ok(sameFootage(a, b).same, "a cut of the footage, re-encoded at another size, is the same footage");
+    assert.ok(!sameFootage(a, c).same, "other footage is not");
+    // the account: an ad made from the post itself, and a video ad whose poster is a frame of ig-Other
+    mkdirSync(join(dir, "history-pictures"), { recursive: true });
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", "4", "-i", join(igd, "ig-Other.mp4"), "-frames:v", "1", "-vf", "scale=360:-2", join(dir, "history-pictures", "p1.jpg")]);
+    writeFileSync(join(dir, "account-history.json"), JSON.stringify({ campaigns: [], adsets: [], ads: [{ id: "ad-post", media: "video", ig_media: "m-other", all_time: {} }, { id: "ad-poster", media: "video", poster: "p1", all_time: {} }, { id: "ad-none", media: "video", poster: "nope", all_time: {} }] }));
+    writeLibrary(dir, { handle: "testgym", videos: [{ id: "ig-Same", media_id: "m-same", file: "files/ig-Same.mp4", seconds: 10 }, { id: "ig-Other", media_id: "m-other", file: "files/ig-Other.mp4", seconds: 8 }] });
+    const r = findUses(dir);
+    assert.equal(r.used, 2);
+    const lib = readLibrary(dir), u = Object.fromEntries(lib.videos.map((v) => [v.id, v.uses]));
+    assert.deepEqual(u["ig-Same"].map((x) => [x.how, x.batch, x.folder]), [["content", "2026-12-17-old", "101-v01-x-real-video"]]);
+    assert.deepEqual(u["ig-Other"].map((x) => [x.how, x.ad_id]).sort(), [["post", "ad-post"], ["poster", "ad-poster"]]);
+    assert.ok(existsSync(join(dir, IGV_DIR, "fingerprints.json")), "fingerprints are kept, so the next check is quick");
+
+    // the four defaults, with the results the account says (rows as allRows gives them)
+    const offer = "六週精實體態計畫", heard = (t) => ({ phrases: [{ text: t, start: 0, end: 2, kind: "speech" }], screen: [] });
+    const row = (o) => ({ source: "account", ad_id: o.id, status: o.status || "paused", leads: o.leads, spend: o.spend, cost_per_lead: o.leads ? o.spend / o.leads : null, ad_name: o.name, adset_name: "set", campaign: o.campaign || "", offer: null });
+    const rows = [row({ id: "r-run", status: "live", leads: 9, spend: 900, campaign: "六週精實體態計畫 test" }), row({ id: "r-good", leads: 10, spend: 800, campaign: "1217 六週精實體態計畫" }), row({ id: "r-poor", leads: 1, spend: 900, campaign: "六週精實體態計畫 old" }), row({ id: "r-40", leads: 6, spend: 600, campaign: "40天川字肌計畫" }), row({ id: "m1", leads: 5, spend: 500 }), row({ id: "m2", leads: 5, spend: 1000 })];
+    writeLibrary(dir, { handle: "testgym", videos: [
+      { id: "ig-run", file: "files/ig-Same.mp4", read: heard("練起來"), uses: [{ how: "poster", ad_id: "r-run" }] },
+      { id: "ig-good", file: "files/ig-Same.mp4", read: heard("練起來"), uses: [{ how: "poster", ad_id: "r-good" }] },
+      { id: "ig-poor", file: "files/ig-Same.mp4", read: heard("練起來"), uses: [{ how: "poster", ad_id: "r-poor" }] },
+      { id: "ig-40", file: "files/ig-Same.mp4", read: heard("練起來"), uses: [{ how: "poster", ad_id: "r-40" }] },
+      { id: "ig-new", file: "files/ig-Same.mp4", read: heard("練起來"), uses: [] },
+    ] });
+    const by = Object.fromEntries(videosForOffer(dir, { offer, rows, now: NOW }).map((x) => [x.id, x]));
+    assert.equal(by["ig-run"].in, false); assert.match(by["ig-run"].why, /already running in the ad/);
+    assert.equal(by["ig-good"].in, true); assert.match(by["ig-good"].why, /ran before for this offer: 10 leads at 80/);
+    assert.equal(by["ig-poor"].in, false); assert.match(by["ig-poor"].why, /ran before for this offer: 1 lead at 900/);
+    assert.equal(by["ig-40"].in, false); assert.match(by["ig-40"].why, /already in the ad/);
+    assert.equal(by["ig-new"].in, true);
+    assert.equal(by["ig-good"].used[0].leads, 10, "each use carries its numbers");
+    chooseVideo(dir, { offer, id: "ig-run", choice: "in" });
+    assert.ok(Object.fromEntries(videosForOffer(dir, { offer, rows, now: NOW }).map((x) => [x.id, x]))["ig-run"].in, "one click overrides");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

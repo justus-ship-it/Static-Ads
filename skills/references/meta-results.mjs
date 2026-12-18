@@ -270,7 +270,7 @@ export async function pullAccountHistory({ client, accountId, gymDir, now = new 
   const [campaigns, adsets, ads, allTime, month] = await Promise.all([
     client.list(`${acct}/campaigns`, { fields: "id,name,status,effective_status,objective,created_time,daily_budget", limit: 100 }),
     client.list(`${acct}/adsets`, { fields: "id,name,campaign_id,status,effective_status,daily_budget,created_time,targeting{genders,age_min,age_max,flexible_spec,exclusions,custom_audiences,excluded_custom_audiences,geo_locations}", limit: 100 }),
-    client.list(`${acct}/ads`, { fields: "id,name,adset_id,campaign_id,status,effective_status,created_time,creative{id,object_type,thumbnail_url,image_hash,video_id,body,title,object_story_spec,asset_feed_spec{images,videos,bodies,titles,call_to_actions}}", limit: 100 }),
+    client.list(`${acct}/ads`, { fields: "id,name,adset_id,campaign_id,status,effective_status,created_time,creative{id,object_type,thumbnail_url,image_hash,video_id,body,title,effective_instagram_media_id,source_instagram_media_id,object_story_spec,asset_feed_spec{images,videos,bodies,titles,call_to_actions}}", limit: 100 }),
     client.list(`${acct}/insights`, { level: "ad", fields: "ad_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,quality_ranking,engagement_rate_ranking,conversion_rate_ranking,date_start,date_stop", date_preset: "maximum", limit: 100 }),
     client.list(`${acct}/insights`, { level: "ad", fields: "ad_id,spend,impressions,reach,clicks,inline_link_clicks,actions,date_start,date_stop", time_range: JSON.stringify(last30), limit: 100 }).catch(() => []),
   ]);
@@ -290,6 +290,8 @@ export async function pullAccountHistory({ client, accountId, gymDir, now = new 
       const form = afs.call_to_actions?.[0]?.value?.lead_gen_form_id || oss.link_data?.call_to_action?.value?.lead_gen_form_id || vd?.call_to_action?.value?.lead_gen_form_id || null;
       const set = setOf[a.adset_id] || {}, camp = campOf[a.campaign_id] || {};
       return { id: a.id, name: a.name, adset_id: a.adset_id, campaign_id: a.campaign_id, campaign: camp.name || null, adset: set.name || null, status: a.status, effective_status: a.effective_status, words: statusWords(a.effective_status), created: (a.created_time || "").slice(0, 10),
+        // The Instagram post an ad was made from in Ads Manager (a boosted Reel), when it was (2026-12-18: "have we used these videos before?").
+        ...(cr.source_instagram_media_id || cr.effective_instagram_media_id ? { ig_media: String(cr.source_instagram_media_id || cr.effective_instagram_media_id) } : {}),
         media: isVideo ? "video" : hashes.length ? "image" : "other", hashes, poster, importable: !!(hashes[0] || poster), thumbnail: cr.thumbnail_url || null, creative_id: cr.id || null, body, title, form_id: form,
         all_time: all[a.id] || EMPTY(), last_30d: month30[a.id] || EMPTY() };
     }),
