@@ -24,8 +24,9 @@
  * and keeps every file, reading and decision already made.
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync, readdirSync, statSync } from "fs";
-import { join, resolve, basename } from "path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync, readdirSync, statSync, copyFileSync } from "fs";
+import { createHash } from "crypto";
+import { join, resolve, basename, dirname } from "path";
 import { execFileSync, spawnSync } from "child_process";
 import { parseArgs } from "util";
 import { fileURLToPath } from "url";
@@ -194,9 +195,10 @@ export function frameTimes(seconds, max = LOOK_FRAMES) {
 export async function videoModels() {
   const [{ callVision, CHECK_MODEL }, { whenGeminiFree }, { loadGeminiKey }] = await Promise.all([import("./check-visual.mjs"), import("./gemini-busy.mjs"), import("./generate_ads_gemini.mjs")]);
   return {
-    async listen(file) {
+    async listen(file, { from = null, to = null } = {}) {
       // Compressed (32 kbit/s mono): a 15-minute video is about 3.6 MB, well inside one call's limit; a WAV of it would not be.
-      const wav = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", "-f", "mp3", "pipe:1"], { maxBuffer: 512 * 1024 * 1024 });
+      // A piece of a long video: only its own stretch is sent (-ss / -t before the input).
+      const wav = soundOf(file, { from, to });
       const out = await whenGeminiFree(async () => {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${CHECK_MODEL}:generateContent`, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": loadGeminiKey() }, signal: AbortSignal.timeout(180000),
           body: JSON.stringify({ contents: [{ parts: [{ text: LISTEN_Q }, { inline_data: { mime_type: "audio/mp3", data: wav.toString("base64") } }] }], generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: LISTEN_SCHEMA } }) });
@@ -222,14 +224,64 @@ export function frameSheet(file, times, out) {
 }
 
 /** One video listened to and looked at: phrases with times, music, what is written on screen and when, what it shows. */
-export async function readVideo(file, { models, framesDir, key }) {
+/** The sound sent to the listener: 32 kbit/s mono MP3 of the whole video, or of one piece (-ss / -t before the input). */
+export const soundOf = (file, { from = null, to = null } = {}) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", ...(from != null ? ["-ss", String(from), "-t", String(to - from)] : []), "-i", file, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", "-f", "mp3", "pipe:1"], { maxBuffer: 512 * 1024 * 1024 });
+export const LISTEN_PIECE = 40, LISTEN_OVERLAP = 4, LISTEN_V = 4;   // seconds a piece of a long video is heard in · the listening's version (a long video read before pieces is heard again)
+/**
+ * The pauses in a video's sound: ffmpeg silencedetect at -32 dB, and where music keeps it from ever going that quiet,
+ * at -26 and -20 dB as well (0.25 s or more). [{ start, end, db }], the deepest first where two overlap.
+ */
+export function pausesOf(file) {
+  const out = [];
+  for (const db of [-32, -26, -20]) {
+    const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vn", "-af", `silencedetect=noise=${db}dB:d=0.25`, "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    let open = null;
+    for (const m of (r.stderr || "").matchAll(/silence_(start|end): (-?[\d.]+)/g)) {
+      if (m[1] === "start") open = Number(m[2]);
+      else if (open != null) { const p = { start: Math.max(0, open), end: Number(m[2]), db }; if (!out.some((q) => q.start < p.end && p.start < q.end)) out.push(p); open = null; }
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+/**
+ * Pieces of about `max` seconds, each ended in the middle of a pause before it would run over (never under half of
+ * `max`): the deepest pause there, the latest of those; with none, at `max`.
+ */
+export function piecesFor(seconds, pauses = [], max = LISTEN_PIECE) {
+  const out = []; let at = 0;
+  while (seconds - at > max) {
+    const near = pauses.map((p) => ({ mid: (p.start + p.end) / 2, db: p.db ?? -32 })).filter((p) => p.mid > at + max / 2 && p.mid <= at + max);
+    const deepest = near.length ? Math.min(...near.map((p) => p.db)) : null, pick = near.filter((p) => p.db === deepest).pop();
+    const cut = Math.round((pick ? pick.mid : at + max) * 100) / 100;
+    out.push([at, cut]); at = cut;
+  }
+  out.push([at, Math.round(seconds * 100) / 100]);
+  return out;
+}
+export async function readVideo(file, { models, framesDir, key, keep = null }) {
   const facts = probeMedia(file), read = { phrases: [], music: false, sounds: "", screen: [], read_on: today() };
   if (facts.sound) {
-    const heard = await models.listen(file);
-    read.phrases = (heard.phrases || []).filter((p) => norm(p.text) && Number.isFinite(p.start) && Number.isFinite(p.end)).map((p) => ({ text: norm(p.text), start: Math.max(0, Math.round(p.start * 100) / 100), end: Math.min(facts.seconds || p.end, Math.round(p.end * 100) / 100), kind: p.kind === "lyrics" ? "lyrics" : "speech" })).sort((a, b) => a.start - b.start);
-    read.music = heard.music === true; read.sounds = norm(heard.sounds).slice(0, 200);
+    // A long video is listened to in pieces (2026-12-18: on a 110-second interview the times drifted, phrases "starting"
+    // after the video ended): pieces of about LISTEN_PIECE seconds, split at a pause, each heard alone and put back in place.
+    const pieces = (facts.seconds || 0) > LISTEN_PIECE ? piecesFor(facts.seconds, pausesOf(file)) : [[0, facts.seconds || 0]];
+    // Each piece but the last is heard LISTEN_OVERLAP seconds past its end, so a sentence across the cut (music that never
+    // goes quiet leaves no pause to cut at) is heard whole where it starts; the next piece's start of it is then dropped.
+    let last = 0;
+    for (const [k, [from, to]] of pieces.entries()) {
+      const end = k < pieces.length - 1 ? Math.round(Math.min(facts.seconds, to + LISTEN_OVERLAP) * 100) / 100 : to;
+      const heard = pieces.length > 1 ? await models.listen(file, { from, to: end }) : await models.listen(file), off = pieces.length > 1 ? from : 0;
+      const got = (heard.phrases || []).filter((p) => norm(p.text) && Number.isFinite(p.start) && Number.isFinite(p.end))
+        .map((p) => ({ text: norm(p.text), start: Math.round(Math.min(end, Math.max(from, off + p.start)) * 100) / 100, end: Math.round(Math.min(end, Math.max(from, off + p.end)) * 100) / 100, kind: p.kind === "lyrics" ? "lyrics" : "speech" }))
+        .filter((p) => p.end > p.start && (k === pieces.length - 1 || p.start < to) && (k === 0 || p.end - Math.max(p.start, last) > (p.end - p.start) / 2));   // a later piece's phrase is kept when most of it is new
+      read.phrases.push(...got); if (got.length) last = Math.max(last, ...got.map((p) => p.end));
+      read.music ||= heard.music === true; if (!read.sounds) read.sounds = norm(heard.sounds).slice(0, 200);
+    }
+    read.phrases.sort((a, b) => a.start - b.start);
+    read.listen_v = LISTEN_V; if (pieces.length > 1) read.pieces = pieces;
   }
-  if (facts.video) {
+  // Heard again only (a long video read before it was heard in pieces): what was seen is kept, no second look.
+  if (keep && keep.frames) { for (const k of ["screen", "frames", "frame_times", "shows", "to_camera", "people", "who", "before_after"]) if (keep[k] !== undefined) read[k] = keep[k]; }
+  else if (facts.video) {
     mkdirSync(framesDir, { recursive: true });
     const times = frameTimes(facts.seconds), sheet = frameSheet(file, times, join(framesDir, `${key}.jpg`));
     const l = await models.look(sheet, times.length);
@@ -241,7 +293,8 @@ export async function readVideo(file, { models, framesDir, key }) {
 }
 
 /** The videos a listening run reads: a file, no reading, not skipped as too long. */
-export const toRead = (lib) => lib.videos.filter((v) => v.file && !v.read && !v.skip && !((v.seconds || 0) > MAX_READ_SECONDS));
+export const relisten = (v) => !!(v.read && (v.seconds || 0) > LISTEN_PIECE && (v.read.listen_v || 1) < LISTEN_V);
+export const toRead = (lib) => lib.videos.filter((v) => v.file && (!v.read || relisten(v)) && !v.skip && !((v.seconds || 0) > MAX_READ_SECONDS));
 /** Every video with a file and no reading yet: saved after each, so a Stop keeps what is read. */
 export async function listenVideos({ gymDir, models = null, max = MAX_LISTEN, ids = null, log = console.log }) {
   const m = models || (await videoModels()), dir = dirOf(gymDir);
@@ -253,7 +306,7 @@ export async function listenVideos({ gymDir, models = null, max = MAX_LISTEN, id
   for (const t of todo) {
     log(`reading ${t.id} …`);
     let read = null, error = null;
-    try { read = await readVideo(join(dir, t.file), { models: m, framesDir: join(dir, "frames"), key: t.id }); }
+    try { read = await readVideo(join(dir, t.file), { models: m, framesDir: join(dir, "frames"), key: t.id, keep: relisten(t) ? t.read : null }); }
     catch (e) { error = String(e.message).slice(0, 300); }
     const lib = readLibrary(gymDir), v = lib.videos.find((x) => x.id === t.id);
     if (v) { if (read) { v.read = read; delete v.read_error; done++; } else v.read_error = error; }
@@ -411,7 +464,7 @@ export function usedIn(gymDir) {
   for (const b of readdirSync(od)) {
     if (b.startsWith("_")) continue;
     const bj = readJson(join(od, b, "batch.json")); if (!bj) continue;
-    for (const a of bj.ads || []) { const id = a.video?.instagram; if (!id) continue; const list = (out[id] ||= []); if (!list.some((x) => x.batch === b)) list.push({ batch: b, offer: a.offer || bj.offer || null }); }
+    for (const a of bj.ads || []) { const id = a.video?.instagram; if (!id) continue; const list = (out[id] ||= []); if (!list.some((x) => x.batch === b)) list.push({ batch: b, folder: a.folder, offer: a.words?.offer || a.offer || bj.offer || null }); }
   }
   return out;
 }
@@ -434,11 +487,15 @@ export function videosForOffer(gymDir, { offer, audience = "", now = new Date(),
       const running = mine.find((u) => u.running), good = mine.filter((u) => u.on_meta && (u.leads || 0) >= 5 && median != null && u.cost_per_lead != null && u.cost_per_lead <= median), ran = mine.filter((u) => u.on_meta);
       if (running) { agent = "out"; why = `already running in ${whereOf(running)}`; }
       else if (good.length) { const g = good[0]; why = `ran before for this offer: ${g.leads} leads at ${money(g.cost_per_lead)} (the account's usual ${money(median)})`; }
+      else if (mine.some((u) => u.batch && !u.on_meta)) { const u = mine.find((x) => x.batch && !x.on_meta); agent = "out"; why = `already in the ${u.batch} batch for this offer, not on Facebook yet`; }
       else if (ran.length) { const r = ran[0]; agent = "out"; why = `ran before for this offer: ${r.leads ? `${r.leads} lead${r.leads === 1 ? "" : "s"} at ${money(r.cost_per_lead)}` : `no lead for ${money(r.spend || 0)}`}${median != null ? ` (the account's usual ${money(median)})` : ""}`; }
       else if (f.fit === "general" && elsewhere.length) { agent = "out"; why = `${f.why}; already in ${whereOf(elsewhere[0])}${elsewhere[0].offer ? ` for ${elsewhere[0].offer}` : ""}`; }
     }
+    // Not ready to be an ad (2026-12-18, the owner: low resolution is left out; a long one is cut, which is said).
+    const ready = readiness(v);
+    if (agent === "in" && !ready.ok && v.file) { agent = "out"; why = ready.why; }
     const choice = chosen[v.id] || null;
-    return { id: v.id, ...f, why, agent, choice, in: !!v.file && (choice ? choice === "in" : agent === "in"), used: before, flags };
+    return { id: v.id, ...f, why, agent, choice, in: !!v.file && ready.ok && (choice ? choice === "in" : agent === "in"), used: before, flags, ready };
   });
 }
 
@@ -468,9 +525,201 @@ export function flagsOf(v, { now = new Date() } = {}) {
   return out.filter((f) => { const k = `${f.kind}|${f.words}|${f.where}|${Math.round(f.start)}`; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.start - b.start);
 }
 
+// ── Stage B: the videos for an offer, added as a batch of ads (2026-12-18) ──────────────────────────────────────────
+// The owner's rulings: a video too long to run as it is has its relevant parts cut out so it can still be used; a
+// low-resolution one is left out; any shape is used as it is. Nothing is generated: the video is the gym's own, cut by
+// ffmpeg where it is long, and its ads go through Pick Ads and Publish Ads like any video (one campaign per offer).
+export const INSTAGRAM = "instagram";                     // brief.imported / batch.imported / ad.video.kind
+export const IG_READY = { short_side: 540, long: 60, cut: [15, 45], min: 3, videos: 40, stretch: 1 };
+export const INSTAGRAM_NO_RUN = "this batch holds the gym's own Instagram videos, added as they are or cut by the agent: there is nothing to make or run again. Pick them on Pick Ads and publish them on Publish Ads";
+export const USD_PER_CUT = 0.002;                         // one small text call a long video
+
+/** Whether a video can be an ad: { ok, cut, why }. Low resolution is left out; over IG_READY.long seconds it is cut (it must have been listened to). */
+export function readiness(v) {
+  if (!v?.file) return { ok: false, cut: false, why: "waiting for its file" };
+  const short = Math.min(v.w || 0, v.h || 0), secs = Math.round(v.seconds || 0);
+  if (short && short < IG_READY.short_side) return { ok: false, cut: false, why: `low resolution (${v.w}×${v.h}): left out` };
+  if (v.seconds != null && v.seconds < IG_READY.min) return { ok: false, cut: false, why: `only ${v.seconds} s long` };
+  if ((v.seconds || 0) > MAX_READ_SECONDS) return { ok: false, cut: false, why: `runs ${Math.round(v.seconds / 60)} minutes: too long to be read, so the parts that matter cannot be found` };
+  if ((v.seconds || 0) > IG_READY.long) {
+    if (!v.read) return { ok: false, cut: false, why: `runs ${secs} s and has not been listened to yet, so the parts that matter cannot be found` };
+    return { ok: true, cut: true, why: `runs ${secs} s: the agent cuts the parts that matter, ${IG_READY.cut[1]} s at most` };
+  }
+  return { ok: true, cut: false, why: null };
+}
+
+/** A video's shape as a ratio name: 9x16, 4x5, 3x4, 1x1, else its size. */
+export function shapeOf(w, h) {
+  if (!w || !h) return null;
+  const r = w / h, named = [["9x16", 9 / 16], ["4x5", 4 / 5], ["3x4", 3 / 4], ["1x1", 1], ["16x9", 16 / 9]].find(([, x]) => Math.abs(r - x) < 0.02);
+  return named ? named[0] : `${w}x${h}`;
+}
+
+const CUT_SCHEMA = { type: "OBJECT", properties: {
+  stretches: { type: "ARRAY", items: { type: "OBJECT", properties: { from: { type: "NUMBER" }, to: { type: "NUMBER" }, why: { type: "STRING" } }, required: ["from", "to", "why"] } },
+  note: { type: "STRING" } }, required: ["stretches", "note"] };
+const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+/** The question for one long video: what it says and shows, with the seconds, and what must be left out. */
+export function buildCutPrompt(v, { offer, audience = "", flags = [] }) {
+  const r = v.read || {}, ph = (r.phrases || []).filter((p) => p.kind !== "lyrics");
+  return [
+    `A gym posted this ${Math.round(v.seconds)}-second video on Instagram. It will run as a short video advert for the gym's programme "${offer}"${audience ? ` for ${audience}` : ""}.`,
+    `It is too long to run as it is. Choose the parts of it to keep, so that the advert is between ${IG_READY.cut[0]} and ${IG_READY.cut[1]} seconds and makes sense on its own.`,
+    "", "RULES:",
+    "- 1 to 6 stretches, listed in the order they will play (usually the order of the video; move one only when it makes a better opening).",
+    "- The first stretch is the strongest opening: a line or a moment that makes someone stop scrolling.",
+    "- Each stretch begins where a sentence begins and ends where a sentence ends: never cut a sentence in half. Use the seconds given.",
+    "- Keep what speaks to the people this programme is for: what changes for them, what the training is like, the coaches, the people.",
+    "- Leave out everything listed under LEAVE OUT, any other programme or offer, a price, a date or a season, a past event, a call to action that names something else.",
+    "- Only seconds from the lists below. Never invent words.",
+    "", ph.length ? "WHAT IS SAID (seconds):" : "NOTHING IS SAID (music only): choose by what is on screen.",
+    ...ph.map((p) => `[${p.start.toFixed(1)}–${p.end.toFixed(1)}] ${p.text}`),
+    ...(r.screen?.length ? ["", "WORDS ON SCREEN (seconds):", ...r.screen.map((x) => `[${x.start.toFixed(1)}–${x.end.toFixed(1)}] ${x.text}`)] : []),
+    ...(r.shows ? ["", `WHAT IT SHOWS: ${r.shows}`] : []),
+    ...(flags.length ? ["", "LEAVE OUT (seconds):", ...flags.map((f) => `[${f.start.toFixed(1)}–${f.end.toFixed(1)}] ${f.label}: ${f.words}`)] : []),
+    "", "Answer with the stretches (from, to in seconds, and why each is kept) and a one-line note on what the cut keeps.",
+  ].join("\n");
+}
+
+/**
+ * The agent's stretches made safe: inside the video, a stretch's ends moved to the nearer end of the sentence they
+ * fall in (never half a sentence), anything that touches a flag dropped, overlaps merged, a little room before and after the voice, and the
+ * whole held to IG_READY.cut. Returns { ranges, seconds } or { error }.
+ */
+export function settleCut(stretches, v, flags = []) {
+  const end = v.seconds || 0, ph = (v.read?.phrases || []).filter((p) => p.kind !== "lyrics").sort((a, b) => a.start - b.start);
+  const inside = (t) => ph.find((p) => t > p.start && t < p.end);
+  const before = (t) => [...ph].reverse().find((p) => p.end <= t), after = (t) => ph.find((p) => p.start >= t);
+  let out = [];
+  for (const x of stretches || []) {
+    let a = Math.max(0, Number(x.from) || 0), b = Math.min(end, Number(x.to) || 0);
+    if (!(b > a)) continue;
+    // inside a sentence: to the nearer of its ends (an end that falls just into the next question must not take it whole)
+    const pa = inside(a); if (pa) a = a - pa.start <= pa.end - a ? pa.start : pa.end;
+    const pb = inside(b); if (pb) b = b - pb.start < pb.end - b ? pb.start : pb.end;
+    if (!(b > a)) continue;
+    // room before the first word and after the last, never into the sentence next to it
+    a = Math.max(0, a - 0.15, before(a)?.end ?? 0); b = Math.min(end, b + 0.3, after(b)?.start ?? end);
+    if (flags.some((f) => f.start < b && a < f.end)) continue;
+    if (b - a < IG_READY.stretch) continue;
+    out.push({ a: Math.round(a * 100) / 100, b: Math.round(b * 100) / 100, why: String(x.why || "").slice(0, 160) });
+  }
+  // overlapping stretches are one
+  const merged = [];
+  for (const r of out) { const o = merged.find((m) => r.a < m.b && m.a < r.b); if (o) { o.a = Math.min(o.a, r.a); o.b = Math.max(o.b, r.b); } else merged.push({ ...r }); }
+  const total = (l) => l.reduce((t, r) => t + (r.b - r.a), 0);
+  while (merged.length > 1 && total(merged) > IG_READY.cut[1]) merged.pop();
+  if (merged.length === 1 && total(merged) > IG_READY.cut[1]) merged[0].b = merged[0].a + IG_READY.cut[1];
+  const seconds = Math.round(total(merged) * 10) / 10;
+  if (!merged.length) return { error: "the agent's cut left nothing once the flagged parts were taken out" };
+  if (seconds < IG_READY.cut[0]) return { error: `the agent's cut came to ${seconds} s, under ${IG_READY.cut[0]} s` };
+  return { ranges: merged.map((r) => [r.a, r.b]), why: merged.map((r) => r.why), seconds };
+}
+
+/** ffmpeg: the stretches of `file` joined in order, each with short sound fades; the picture's size and shape kept. */
+export function makeCut(file, ranges, out, { sound = true } = {}) {
+  const g = [], ins = [];
+  ranges.forEach(([a, b], i) => {
+    const d = b - a;
+    g.push(`[0:v]trim=${a}:${b},setpts=PTS-STARTPTS,fps=30,setsar=1[v${i}]`);
+    if (sound) g.push(`[0:a]atrim=${a}:${b},asetpts=PTS-STARTPTS,aresample=48000,afade=t=in:d=0.03,afade=t=out:st=${Math.max(0, d - 0.04).toFixed(3)}:d=0.04[a${i}]`);
+    ins.push(sound ? `[v${i}][a${i}]` : `[v${i}]`);
+  });
+  g.push(`${ins.join("")}concat=n=${ranges.length}:v=1:a=${sound ? 1 : 0}[vo]${sound ? "[ao]" : ""}`);
+  if (sound) g.push(`[ao]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]`);
+  g.push(`[vo]format=yuv420p[vout]`);
+  mkdirSync(dirname(out), { recursive: true });
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", file, "-filter_complex", g.join(";"), "-map", "[vout]", ...(sound ? ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-movflags", "+faststart", out]);
+  return out;
+}
+
+/** The cut of one long video, planned by the agent (one text call) and made by ffmpeg; kept on the video and reused while its plan stands. */
+export async function cutVideo(gymDir, id, { offer, audience = "", ask = null, now = new Date(), log = () => {} }) {
+  const dir = dirOf(gymDir), lib = readLibrary(gymDir), v = lib.videos.find((x) => x.id === id);
+  if (!v) throw new Error(`no video ${id}`);
+  const flags = flagsOf(v, { now }), key = offerKey(offer);
+  if (v.cut?.offer === key && v.cut.file && existsSync(join(dir, v.cut.file))) return { ...v.cut, reused: true };
+  const answer = await (ask || (async (prompt) => { const { callVision } = await import("./check-visual.mjs"); return callVision(null, prompt, CUT_SCHEMA); }))(buildCutPrompt(v, { offer, audience, flags }));
+  const settled = settleCut(answer?.stretches, v, flags);
+  if (settled.error) throw new Error(settled.error);
+  const tag = createHash("sha256").update(JSON.stringify(settled.ranges)).digest("hex").slice(0, 6), file = `cuts/${id}-${tag}.mp4`;
+  if (!existsSync(join(dir, file))) makeCut(join(dir, v.file), settled.ranges, join(dir, file), { sound: v.sound !== false });
+  const cut = { offer: key, ranges: settled.ranges, why: settled.why, note: String(answer?.note || "").slice(0, 200), seconds: settled.seconds, file, by: "agent", made: now.toISOString() };
+  const fresh = readLibrary(gymDir), fv = fresh.videos.find((x) => x.id === id); if (fv) { fv.cut = cut; writeLibrary(gymDir, fresh); }
+  log(`${id}: cut to ${settled.seconds} s from ${Math.round(v.seconds)} s (${settled.ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")})`);
+  return cut;
+}
+
+/** What adding the offer's ticked videos would come to, nothing written: { add[], cut[], left[{ id, why }] }. */
+export function batchPlan(gymDir, { offer, audience = "", rows = null, now = new Date() }) {
+  const lib = readLibrary(gymDir), byId = new Map(lib.videos.map((v) => [v.id, v])), add = [], cut = [], left = [];
+  for (const r of videosForOffer(gymDir, { offer, audience, rows, now })) {
+    if (!r.in) continue;
+    const v = byId.get(r.id), ready = readiness(v);
+    if (!ready.ok) { left.push({ id: r.id, why: ready.why }); continue; }
+    if (add.length >= IG_READY.videos) { left.push({ id: r.id, why: `a batch takes ${IG_READY.videos} videos at most` }); continue; }
+    add.push(r.id); if (ready.cut && !(v.cut?.offer === offerKey(offer) && v.cut.file && existsSync(join(dirOf(gymDir), v.cut.file)))) cut.push(r.id);
+  }
+  return { add, cut, left, usd: Math.round(cut.length * USD_PER_CUT * 1000) / 1000 };
+}
+
+/**
+ * The offer's ticked videos as ONE new batch: one ad a video and location, a long one cut first; a video whose cut
+ * fails is left out and said. Nothing that exists is written over. Returns { batch_id, ads, videos, left }.
+ */
+export async function addInstagramBatch({ brandDir, batchId = null, offer, locations, audience = null, ask = null, rows = null, now = new Date(), log = console.log }) {
+  const gymDir = resolve(brandDir), dir = dirOf(gymDir);
+  const { validateInputs } = await import("./render-composites.mjs");
+  const errs = [];
+  if (!String(offer || "").trim()) errs.push("type the offer the videos are for");
+  if (!Array.isArray(locations) || !locations.length) errs.push("name at least one location: the area around the gym, never the whole country");
+  for (const location of locations || []) for (const e of validateInputs({ location, audience, offer })) if (!errs.includes(e)) errs.push(e);
+  if (errs.length) throw new Error(`these videos cannot be added:\n- ${errs.join("\n- ")}`);
+  const plan = batchPlan(gymDir, { offer, audience: audience || "", rows, now });
+  if (!plan.add.length) throw new Error(`no video is ticked for ${offer} and ready to be an ad${plan.left.length ? `: ${plan.left.map((l) => `${l.id} ${l.why}`).join("; ")}` : ""}`);
+  const day = now.toISOString().slice(0, 10), base = `${day}-instagram-videos`;
+  let id = batchId || base; for (let n = 2; !batchId && (existsSync(join(gymDir, "batches", id)) || existsSync(join(gymDir, "outputs", id))); n++) id = `${base}-${n}`;
+  const briefDir = join(gymDir, "batches", id), out = join(gymDir, "outputs", id);
+  if (existsSync(briefDir) || existsSync(out)) throw new Error(`a batch called ${id} is already there: nothing is written over it`);
+  const lib = readLibrary(gymDir), byId = new Map(lib.videos.map((v) => [v.id, v])), left = [...plan.left], made = [];
+  for (const vid of plan.add) {
+    const v = byId.get(vid), ready = readiness(v);
+    let file = join(dir, v.file), seconds = v.seconds, cut = null;
+    if (ready.cut) {
+      try { cut = await cutVideo(gymDir, vid, { offer, audience: audience || "", ask, now, log }); file = join(dir, cut.file); seconds = cut.seconds; }
+      catch (e) { left.push({ id: vid, why: `could not be cut: ${e.message}` }); log(`${vid}: left out — could not be cut (${e.message})`); continue; }
+    }
+    made.push({ v, file, seconds, cut });
+  }
+  if (!made.length) throw new Error(`no video could be added: ${left.map((l) => `${l.id} ${l.why}`).join("; ")}`);
+  mkdirSync(briefDir, { recursive: true }); mkdirSync(out, { recursive: true });
+  const slug = (x) => String(x).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "area";
+  const ads = []; let no = 101;
+  made.forEach(({ v, file, seconds, cut }, i) => locations.forEach((location, li) => {
+    const cand = `v${String(i + 1).padStart(2, "0")}`, name = `${cand}-${slug(location)}`, folder = `${no++}-${name}-instagram-video`, stem = `${folder}/video/${name}_v1`;
+    mkdirSync(join(out, folder, "video"), { recursive: true });
+    copyFileSync(file, join(out, `${stem}.mp4`));
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", String(Math.min(1, Math.max(0, seconds - 0.3))), "-i", file, "-frames:v", "1", "-q:v", "2", join(out, `${stem}.jpg`)]);
+    const flags = flagsOf(v, { now }).filter((f) => !cut || cut.ranges.some(([a, b]) => f.start < b && a < f.end));
+    const said = (v.read?.phrases || []).filter((p) => p.kind !== "lyrics" && (!cut || cut.ranges.some(([a, b]) => p.start < b && a < p.end))).map((p) => p.text);
+    ads.push({ folder, file: `${stem}.jpg`, video_file: `${stem}.mp4`, candidate: cand, location, location_index: li, photos: [], photo_files: [], treatment: "video-instagram", style: "video", palette: null, ratio: shapeOf(v.w, v.h) || "9x16", format: "presenter-video",
+      video: { kind: INSTAGRAM, instagram: v.id, post: v.post || null, title: v.read?.shows || null, seconds, words: said, notes: [],
+        ...(cut ? { cut: { from: Math.round(v.seconds), ranges: cut.ranges, why: cut.why, note: cut.note } } : {}),
+        ...(flags.length ? { decide: flags.map((f) => `${f.label}: “${f.words}” (${f.where}, ${clock(f.start)})`) } : {}) },
+      crop: [], words: { location, audience, offer, free: false }, replaced: null });
+  }));
+  const at = now.toISOString(), secs = Math.round(made.reduce((t, m) => t + m.seconds, 0));
+  writeFileSync(join(briefDir, "brief.json"), JSON.stringify({ batch_id: id, offer, locations, audience, free: false, generated: 0, real: [], imported: INSTAGRAM, instagram: made.map((m) => m.v.id) }, null, 2) + "\n");
+  writeFileSync(join(out, "batch.json"), JSON.stringify({ batch_id: id, made: at, imported: INSTAGRAM, ratio: "4x5", image_calls: 0, image_calls_this_run: 0, photos: [], videos: { instagram: made.length }, video_seconds: secs, failed: left.map((l) => ({ candidate: l.id, failures: [l.why] })), ads }, null, 2) + "\n");
+  writeFileSync(join(out, "progress.json"), JSON.stringify({ batch_id: id, run: "import", started: at, stage: "done", calls: 0, ads: ads.length, failed: left.length, error: null, photos: {}, updated: at, image_calls: 0 }, null, 2) + "\n");
+  log(`${id}: ${made.length} video${made.length === 1 ? "" : "s"} as ${ads.length} ad${ads.length === 1 ? "" : "s"} (${made.filter((m) => m.cut).length} cut by the agent)${left.length ? `; left out: ${left.map((l) => `${l.id} (${l.why})`).join("; ")}` : ""}.`);
+  return { batch_id: id, ads: ads.length, videos: made.length, cut: made.filter((m) => m.cut).length, left, dir: out };
+}
+
 // ── CLI ─────────────────────────────────────────────────────────────────────
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { "brand-dir": { type: "string" }, handle: { type: "string" }, posts: { type: "string" }, listen: { type: "boolean", default: false }, max: { type: "string" }, ids: { type: "string" }, fit: { type: "string" }, audience: { type: "string" }, "no-listen": { type: "boolean", default: false }, uses: { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { "brand-dir": { type: "string" }, handle: { type: "string" }, posts: { type: "string" }, listen: { type: "boolean", default: false }, max: { type: "string" }, ids: { type: "string" }, fit: { type: "string" }, audience: { type: "string" }, "no-listen": { type: "boolean", default: false }, uses: { type: "boolean", default: false }, "add-batch": { type: "boolean", default: false }, offer: { type: "string" }, locations: { type: "string" }, batch: { type: "string" } } });
   const gymDir = resolve(values["brand-dir"] || "");
   if (!values["brand-dir"] || !existsSync(join(gymDir, "gym-profile.json"))) { console.error("--brand-dir brands/{gym} is required"); process.exit(2); }
   const fail = (e) => { console.error(e.message); process.exit(1); };
@@ -479,6 +728,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exit(0);
   }
   if (values.uses) { findUses(gymDir, { log: console.log }); process.exit(0); }
+  if (values["add-batch"]) {
+    addInstagramBatch({ brandDir: gymDir, batchId: values.batch || null, offer: values.offer || "", locations: (values.locations || "").split(",").map((x) => x.trim()).filter(Boolean), audience: values.audience || null })
+      .then((r) => { console.log(`BATCH ${r.batch_id}`); process.exit(0); }).catch(fail);
+  } else
   if (values.listen) listenVideos({ gymDir, max: Math.min(MAX_LISTEN, parseInt(values.max || String(MAX_LISTEN), 10) || MAX_LISTEN), ids: values.ids ? values.ids.split(",") : null }).then(() => findUses(gymDir, { log: console.log })).then(() => process.exit(0)).catch(fail);
   else {
     const profile = readJson(join(gymDir, "gym-profile.json")) || {};

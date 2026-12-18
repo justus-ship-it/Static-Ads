@@ -771,7 +771,7 @@ export function progressWriter(out, base) {
  */
 export async function runBatch({ brandDir, brief, outDir = null, dryRun = false, renderOnly = false, keepVideos = false, approveScenes: confirmScenes = false, scenesPath = null, deps = {}, log = console.log }) {
   // Videos added as they are (footage-video.mjs, 2026-11-19): a run would plan nothing and write an empty batch over them.
-  if (brief.imported) throw new Error(brief.imported === MERGED ? MERGED_NO_RUN : FOOTAGE_NO_RUN);
+  if (brief.imported) throw new Error(brief.imported === MERGED ? MERGED_NO_RUN : brief.imported === "instagram" ? "this batch holds the gym's own Instagram videos, added as they are or cut by the agent: there is nothing to make or run again. Pick them on Pick Ads and publish them on Publish Ads" : FOOTAGE_NO_RUN);
   const profile = JSON.parse(readFileSync(join(brandDir, "gym-profile.json"), "utf-8"));
   // The reference palettes, the gym's brand palettes, or both (creative_defaults.palettes).
   // The batch's look family (its own, else the gym's default) picks the catalogue; the feed ad's shape likewise.

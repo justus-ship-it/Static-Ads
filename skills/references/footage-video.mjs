@@ -227,7 +227,7 @@ export function setFootageWords({ brandDir, batchId, offer, audience }) {
   const dir = resolve(brandDir), bp = join(dir, "batches", String(batchId), "brief.json"), op = join(dir, "outputs", String(batchId), "batch.json");
   if (!existsSync(bp) || !existsSync(op)) throw new Error(`no batch called ${batchId}`);
   const brief = JSON.parse(readFileSync(bp, "utf-8")), batch = JSON.parse(readFileSync(op, "utf-8"));
-  if (brief.imported !== FOOTAGE) throw new Error("only a batch of added videos has its words changed this way: use Change words on any other batch");
+  if (brief.imported !== FOOTAGE && brief.imported !== "instagram") throw new Error("only a batch of added videos has its words changed this way: use Change words on any other batch");
   const next = { offer: offer ?? brief.offer, audience: audience === undefined ? brief.audience ?? null : audience || null };
   const errs = []; for (const location of brief.locations) for (const e of validateInputs({ location, audience: next.audience, offer: next.offer })) if (!errs.includes(e)) errs.push(e);
   if (errs.length) throw new Error(`these words cannot be used:\n- ${errs.join("\n- ")}`);

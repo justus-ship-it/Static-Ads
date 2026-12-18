@@ -65,7 +65,7 @@ import { TARGETING_KINDS, takeTargeting, acknowledge as acknowledgeTargeting } f
 import { MERGED, MERGED_NO_RUN, mergedInto, addPlan, addToMerged, planView as mergeView, mergeAnyPlan, mergeAny, sourcesView, updatePlan, updateSources, removePlan, removeSource, undoPlan, undoLast, storiesPlan, wordsPlan } from "../skills/references/merge-batches.mjs";
 import { correctName as correctTestimonialName, testimonialsView, testimonialAds, readTestimonials, draftTestimonialCopy, readReadings as readTestimonialReadings, USD_PER_VIDEO as TESTIMONIAL_USD, PER_VIDEO as TESTIMONIAL_COPIES } from "../skills/references/testimonial-video.mjs";
 /** Why a batch added or merged as it is cannot be run. */
-const noRunWhy = (brief) => (brief?.imported === MERGED ? MERGED_NO_RUN : FOOTAGE_NO_RUN);
+const noRunWhy = (brief) => (brief?.imported === MERGED ? MERGED_NO_RUN : brief?.imported === "instagram" ? INSTAGRAM_NO_RUN : FOOTAGE_NO_RUN);
 /** New words for a merged batch, as the page sends them: { offer?, audience? ("" = nobody in particular), areas? { old: new } } → the same, checked for shape. */
 function wordsFrom(body) {
   const one = (v) => typeof v === "string" && !/[\r\n]/.test(v) && v.length <= 200, out = {};
@@ -85,7 +85,7 @@ import { IMAGE_EXT as REFERENCE_EXT, MAX_WORDS, REFERENCES_DIR } from "../skills
 import { launchBrowser, renderComposite, validateInputs, isWholeCountry } from "../skills/references/render-composites.mjs";
 import { readReading, checkUrl as checkSiteUrl, MIN_PHOTO_PX, ONBOARDING_DIR } from "../skills/references/read-website.mjs";
 import { readInstagramReading, cleanHandle, INSTAGRAM_DIR, DEFAULT_POSTS, MAX_POSTS } from "../skills/references/read-instagram.mjs";
-import { readLibrary as readIgVideos, toRead as igToRead, usesWithResults as igUses, videosForOffer, chooseVideo, dropVideoFile, flagsOf as igFlagsOf, IGV_DIR, USD_PER_VIDEO as IGV_USD, MAX_LISTEN as IGV_MAX_LISTEN, MAX_VIDEO_BYTES as IGV_MAX_BYTES } from "../skills/references/instagram-videos.mjs";
+import { readLibrary as readIgVideos, toRead as igToRead, usesWithResults as igUses, batchPlan as igBatchPlan, readiness as igReadiness, offerKey as igOfferKey, INSTAGRAM, INSTAGRAM_NO_RUN, IG_READY, USD_PER_CUT as IGV_USD_CUT, videosForOffer, chooseVideo, dropVideoFile, flagsOf as igFlagsOf, IGV_DIR, USD_PER_VIDEO as IGV_USD, MAX_LISTEN as IGV_MAX_LISTEN, MAX_VIDEO_BYTES as IGV_MAX_BYTES } from "../skills/references/instagram-videos.mjs";
 import { readMetaFacts, writeMetaReading, readMetaReading, acceptMetaFacts } from "../skills/references/read-meta.mjs";
 
 const UI_DIR = dirname(fileURLToPath(import.meta.url));
@@ -249,6 +249,7 @@ const RUNNABLE = {
   "instagram-read": { label: "Read Instagram", argv: ({ gym, handle, posts }) => [IG_SCRIPT, "--brand-dir", brandDir(gym), "--handle", handle, "--posts", String(posts)] },
   "instagram-videos-read": { label: "Read Instagram videos", argv: ({ gym, handle, posts }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--handle", handle, "--posts", String(posts)] },
   "instagram-videos-listen": { label: "Listen to Instagram videos", argv: ({ gym, max }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--listen", "--max", String(max)] },
+  "instagram-videos-batch": { label: "Add Instagram videos as a batch", argv: ({ gym, offer, locations, audience }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--add-batch", "--offer", offer, "--locations", locations.join(","), ...(audience ? ["--audience", audience] : [])] },
   // What wins (2026-11-09): the vision model reads each picture in the gym's history once (format, subject, backdrop, pose…); one call per unread picture under the confirmed cap.
   "creatives-read": { label: "Read the creatives", argv: ({ gym, max }) => [CREATIVES_SCRIPT, "--brand-dir", brandDir(gym), "--max", String(max)] },
   // Every gym at once (2026-11-10): each account pulled again with its delivered ads' pictures (read-only on Meta, no model call), and every gym's unread pictures read under one cap.
@@ -575,12 +576,14 @@ function igVideosView(gym, { offer = "", audience = "" } = {}) {
     handle: lib.handle || profile.social?.instagram || "", account: lib.account, read_at: lib.read_at, posts_read: lib.posts_read ?? null, meta_ready: !!metaConfig({ gym }).token, ffmpeg: hasFfmpeg(),
     default_posts: DEFAULT_POSTS, max_posts: MAX_POSTS, usd_per_video: IGV_USD, max_listen: IGV_MAX_LISTEN, unread, offer, audience,
     offers: [...new Set([words.offer, ...readWordings(dir).map((w) => w.text)].filter(Boolean))], last: { offer: words.offer || "", audience: words.audience || "" },
-    reading: running("instagram-videos-read"), listening: running("instagram-videos-listen"),
+    reading: running("instagram-videos-read"), listening: running("instagram-videos-listen"), adding: running("instagram-videos-batch"),
+    ready_rules: IG_READY, usd_per_cut: IGV_USD_CUT,
+    plan: offer ? igBatchPlan(dir, { offer, audience, rows }) : null,
     videos: lib.videos.filter((v) => !v.hidden).map((v) => ({ id: v.id, post: v.post, taken: v.taken, caption: (v.caption || "").slice(0, 400), likes: v.likes, comments: v.comments, product: v.product,
       seconds: v.seconds ?? null, w: v.w ?? null, h: v.h ?? null, sound: v.sound ?? null, from: v.from || null, no_file: v.no_file || null, read_error: v.read_error || null, skip: v.skip || null,
       thumb: v.thumb ? `${base}/${v.thumb}` : null, url: v.file ? `${base}/${v.file}` : null, frames: v.read?.frames ? `${base}/frames/${v.read.frames}` : null,
       read: v.read ? { shows: v.read.shows || "", music: !!v.read.music, to_camera: !!v.read.to_camera, who: v.read.who || null, said: (v.read.phrases || []).filter((x) => x.kind !== "lyrics").map((x) => x.text).join(" ").slice(0, 600), screen: [...new Set((v.read.screen || []).map((x) => x.text))].slice(0, 12) } : null,
-      flags: sorted[v.id]?.flags || igFlagsOf(v), fit: sorted[v.id] ? { fit: sorted[v.id].fit, why: sorted[v.id].why, agent: sorted[v.id].agent, choice: sorted[v.id].choice, in: sorted[v.id].in, used: sorted[v.id].used, named: sorted[v.id].named } : null,
+      flags: sorted[v.id]?.flags || igFlagsOf(v), ready: igReadiness(v), cut: v.cut && offer && v.cut.offer === igOfferKey(offer) ? { seconds: v.cut.seconds, ranges: v.cut.ranges, url: v.cut.file ? `${base}/${v.cut.file}` : null } : null, fit: sorted[v.id] ? { fit: sorted[v.id].fit, why: sorted[v.id].why, agent: sorted[v.id].agent, choice: sorted[v.id].choice, in: sorted[v.id].in, used: sorted[v.id].used, named: sorted[v.id].named } : null,
       used: (sorted[v.id]?.used || igUses(v, rows)).map((u) => ({ how: u.how, batch: u.batch || null, folder: u.folder || null, ad_id: u.ad_id || null, name: u.name || null, adset: u.adset || null, offer: u.offer || null, on_meta: !!u.on_meta, running: !!u.running, status: u.status || null, leads: u.leads ?? null, spend: u.spend ?? null, cost_per_lead: u.cost_per_lead ?? null })) })),
     uses_checked: lib.uses_checked || null,
   };
@@ -1449,7 +1452,7 @@ function allowedFile(rel) {
   else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === "onboarding" && ["website", "instagram"].includes(parts[3]) && (IMAGE_EXT.has(ext) || (ext === ".svg" && parts[3] === "website" && parts[4] === "logos"))) base = join(BRANDS, parts[1], "onboarding", parts[3]);
   else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === "footage" && parts.length === 6 && ((parts[4] === "frames" && IMAGE_EXT.has(ext)) || (parts[4] === "cuts" && /^cut-\d+\.(mp4|jpg)$/.test(parts[5])))) base = join(BRANDS, parts[1], "footage"); // a shoot's frame sheets and its finished cuts (never the raw footage)
   else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === HELD_DIR && parts.length === 4 && /^u-[0-9a-f]{10}\.jpg$/.test(parts[3])) base = join(BRANDS, parts[1], HELD_DIR); // a waiting video's poster frame (2026-11-24); the video itself is not served until it is an ad
-  else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === IGV_DIR && parts.length === 5 && ((["thumbs", "frames"].includes(parts[3]) && IMAGE_EXT.has(ext)) || (parts[3] === "files" && /^ig-[\w-]+\.mp4$/.test(parts[4])))) base = join(BRANDS, parts[1], IGV_DIR); // the gym's own Instagram videos (2026-12-18): what it already posted publicly
+  else if (parts[0] === "brands" && okSlug(parts[1]) && parts[2] === IGV_DIR && parts.length === 5 && ((["thumbs", "frames"].includes(parts[3]) && IMAGE_EXT.has(ext)) || (["files", "cuts"].includes(parts[3]) && /^ig-[\w-]+\.mp4$/.test(parts[4])))) base = join(BRANDS, parts[1], IGV_DIR); // the gym's own Instagram videos (2026-12-18): what it already posted publicly
   else if (parts[0] === "swipe" && parts.length >= 3 && (ext === ".html" || IMAGE_EXT.has(ext))) base = SWIPE;
   if (!base) return null;
   const abs = parts[0] === "brands" ? join(base, ...parts.slice(parts[2] === "onboarding" ? 4 : 3)) : join(SWIPE, ...parts.slice(1));
@@ -3171,7 +3174,7 @@ const server = createServer(async (req, res) => {
         const run = startRun(kind, { gym: body.gym, handle, posts });
         return json(res, 200, { id: run.id, label: run.label });
       }
-      if (kind === "instagram-videos-read" || kind === "instagram-videos-listen") {
+      if (kind === "instagram-videos-read" || kind === "instagram-videos-listen" || kind === "instagram-videos-batch") {
         if (!okSlug(body.gym) || !existsSync(join(brandDir(body.gym), "gym-profile.json"))) return json(res, 400, { error: "reading Instagram videos needs a client with a profile" });
         if ([...runs.values()].some((r) => !r.done && r.gym === body.gym && /^instagram-videos-/.test(r.kind))) return json(res, 409, { error: "this gym's Instagram videos are being read now: wait for it to end, or stop it" });
         if (!hasFfmpeg()) return json(res, 409, { error: "videos need ffmpeg on this Mac: run `brew install ffmpeg` once in Terminal" });
@@ -3182,6 +3185,29 @@ const server = createServer(async (req, res) => {
           if (!Number.isInteger(posts) || posts < 25 || posts > MAX_POSTS) return json(res, 400, { error: `how many posts to read must be 25 to ${MAX_POSTS}` });
           if (!metaConfig({ gym: body.gym }).token) return json(res, 409, { error: "the Meta link is not set up yet (Meta link page): Instagram is read through it" });
           const run = startRun(kind, { gym: body.gym, handle, posts });
+          return json(res, 200, { id: run.id, label: run.label });
+        }
+        // The offer's ticked videos as a batch (Stage B): only when what was confirmed is what is true now.
+        if (kind === "instagram-videos-batch") {
+          const str = (v) => (typeof v === "string" ? v.trim() : "");
+          // The words ride as `words` (a run's own `offer` field is a slug: the old offer files).
+          const w = body.words || {}, offer = str(w.offer), audience = str(w.audience) || "", locations = (Array.isArray(w.locations) ? w.locations : []).map(str).filter(Boolean);
+          if (!offer) return json(res, 400, { error: "type the offer the videos are for" });
+          if (!locations.length) return json(res, 400, { error: "name at least one location: the area around the gym, never the whole country" });
+          const errs = []; for (const location of locations) for (const e of validateInputs({ location, audience: audience || null, offer })) if (!errs.includes(e)) errs.push(e);
+          if (errs.length) return json(res, 400, { error: errs.join("; ") });
+          let rows = []; try { rows = allRows(brandDir(body.gym)); } catch {}
+          const plan = igBatchPlan(brandDir(body.gym), { offer, audience, rows });
+          if (!plan.add.length) return json(res, 400, { error: `no video is ticked for ${offer} and ready to be an ad: tick them on Profile → From Instagram → Videos` });
+          const c = body.confirm || {};
+          if (c.add !== plan.add.length || c.cut !== plan.cut.length) return json(res, 409, { error: "the videos for this offer changed since you looked: check them again", plan });
+          const gym = body.gym, run = startRun(kind, { gym, offer, locations, audience }, { onDone: (r) => {
+            if (r.code !== 0) return;
+            const id = r.lines.map((l) => String(l.line || "").match(/^BATCH (\S+)/)?.[1]).find(Boolean);
+            if (!id) return;
+            try { recordUse(brandDir(gym), offer); } catch {}
+            try { savePicks(gym, id, {}); } catch {}
+          } });
           return json(res, 200, { id: run.id, label: run.label });
         }
         // Listening is automatic (the owner, 2026-12-18: about US$0.01 a video, no approval needed): no confirmation asked.

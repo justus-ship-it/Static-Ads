@@ -1765,7 +1765,7 @@ function paintBatch(v){
       </div>
     </div>
   </div>
-  <div class="row" style="margin-top:8px;align-items:center"><h2 style="margin:0;flex:1">Campaigns</h2><button id="avOpen" title="Videos you already have — the gym's own finished videos, or members' testimonials — added as ads as they are. Nothing is generated." onclick="avOpen()">Add finished videos…</button></div>
+  <div class="row" style="margin-top:8px;align-items:center"><h2 style="margin:0;flex:1">Campaigns</h2><button id="avOpen" title="Videos you already have — the gym's own finished videos, or members' testimonials — added as ads as they are. Nothing is generated." onclick="avOpen()">Add finished videos…</button><button id="igbOpen" style="margin-left:6px" title="The gym's own Instagram videos ticked for this offer, added as ads: a long one is cut to the parts that matter, a low-resolution one is left out. Nothing is generated." onclick="igbOpen()">Add Instagram videos…</button></div>
   <div id="bList"></div>
   <div id="runbox"></div>
   <div id="bModal"></div>`;
@@ -1881,7 +1881,7 @@ function paintList(){
   box.innerHTML = bs.length ? `<div class="camps">${bs.map(b=>{ const r = b.review; return `<div class="camp">${mgBox(b)}${b.thumb?`<img src="${esc(b.thumb)}" alt="">`:'<div class="noimg"></div>'}<div style="flex:1;min-width:0">
       <div class="t">${esc(b.words.offer)}${b.words.audience?` · ${esc(b.words.audience)}`:''}</div>
       <div class="d">${esc(b.id)} · ${esc(b.words.locations.join(' / '))}${b.ads?` · ${b.ads} ads${b.stories?` · ${b.stories} Stories`:''}`:b.running?'':b.failed?` · <span class="pill warn">${b.failed.stage==='failed'?'stopped on an error':'did not finish'} · ${b.failed.image_calls} call${b.failed.image_calls===1?'':'s'} used</span>`:b.stopped?` · <span class="pill warn">stopped · ${b.stopped.image_calls} call${b.stopped.image_calls===1?'':'s'} used</span>`:' · planned'}${b.image_calls!=null?` · ${b.image_calls} call${b.image_calls===1?'':'s'}`:''}${r?.unreviewed?` · ${r.unreviewed} to review`:''}${b.published?` · <span class="pill ${b.published.status==='live'?'on':''}">on Facebook · ${esc(b.published.status)}${b.published.leads!=null?` · ${b.published.leads} leads${b.published.cost_per_lead!=null?` at ${b.published.cost_per_lead}`:''}`:''}</span>`:''}</div>
-      <div class="row">${b.running?`<button class="sm primary" onclick="openGenerating('${esc(b.id)}')">Generating… →</button>`:b.ads?`<button class="sm primary" onclick="openReview('${esc(b.id)}')">Review</button>${b.imported?`<span class="hint" data-imported="${esc(b.id)}">${b.imported==='merged'?`Merged from ${(b.merged_from||[]).map(esc).join(' + ')}, as they are. Its sources, Stories versions and words are on its Publish Ads screen.`:'Real footage, added as it is: nothing to generate or run again.'}</span>`:''}${b.imported==='merged'?`<button class="sm" data-addads="${esc(b.id)}" onclick="aaOpen('${esc(b.id)}')" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves.">Add ads from another batch…</button>`:''}${b.imported==='merged'&&!b.published?`<button class="sm" data-unmerge="${esc(b.id)}" onclick="mgUndo('${esc(b.id)}')">Undo the merge…</button>`:''}${b.imported&&b.imported!=='merged'?`<button class="sm" data-fwords="${esc(b.id)}" onclick="bFootageWords('${esc(b.id)}')">Change the offer name…</button>`:''}${b.merged_into?`<span class="pill" data-merged-into="${esc(b.id)}" title="Its kept ads are in the merged batch; publish that one.">merged into ${esc(b.merged_into)}</span>`:''}<button class="sm" ${b.imported?'hidden':''} onclick="bWords('${esc(b.id)}')">Change words</button><button class="sm" ${b.imported?'hidden':''} data-grow="${esc(b.id)}" onclick="bGrow('${esc(b.id)}')" title="More photos for this batch. The ads it has keep their looks, numbers and your picks.">Add photos…</button>${b.left||b.videos?`<button class="sm" data-again="${esc(b.id)}" onclick="bRunAgain('${esc(b.id)}')" title="${b.left?`${b.left} not finished last time. `:''}Makes only what is missing; everything already made is reused.">Run again…</button>`:''}`:`${b.stopped||b.failed?`<button class="sm primary" onclick="bRunAgain('${esc(b.id)}')">Run again…</button><button class="sm" onclick="openGenerating('${esc(b.id)}')">Open</button>`:''}<button class="sm" onclick="bDiscard('${esc(b.id)}')">Discard</button>`}</div>
+      <div class="row">${b.running?`<button class="sm primary" onclick="openGenerating('${esc(b.id)}')">Generating… →</button>`:b.ads?`<button class="sm primary" onclick="openReview('${esc(b.id)}')">Review</button>${b.imported?`<span class="hint" data-imported="${esc(b.id)}">${b.imported==='merged'?`Merged from ${(b.merged_from||[]).map(esc).join(' + ')}, as they are. Its sources, Stories versions and words are on its Publish Ads screen.`:b.imported==='instagram'?'Instagram videos, added as they are or cut by the agent: nothing to generate or run again.':'Real footage, added as it is: nothing to generate or run again.'}</span>`:''}${b.imported==='merged'?`<button class="sm" data-addads="${esc(b.id)}" onclick="aaOpen('${esc(b.id)}')" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves.">Add ads from another batch…</button>`:''}${b.imported==='merged'&&!b.published?`<button class="sm" data-unmerge="${esc(b.id)}" onclick="mgUndo('${esc(b.id)}')">Undo the merge…</button>`:''}${b.imported&&b.imported!=='merged'?`<button class="sm" data-fwords="${esc(b.id)}" onclick="bFootageWords('${esc(b.id)}')">Change the offer name…</button>`:''}${b.merged_into?`<span class="pill" data-merged-into="${esc(b.id)}" title="Its kept ads are in the merged batch; publish that one.">merged into ${esc(b.merged_into)}</span>`:''}<button class="sm" ${b.imported?'hidden':''} onclick="bWords('${esc(b.id)}')">Change words</button><button class="sm" ${b.imported?'hidden':''} data-grow="${esc(b.id)}" onclick="bGrow('${esc(b.id)}')" title="More photos for this batch. The ads it has keep their looks, numbers and your picks.">Add photos…</button>${b.left||b.videos?`<button class="sm" data-again="${esc(b.id)}" onclick="bRunAgain('${esc(b.id)}')" title="${b.left?`${b.left} not finished last time. `:''}Makes only what is missing; everything already made is reused.">Run again…</button>`:''}`:`${b.stopped||b.failed?`<button class="sm primary" onclick="bRunAgain('${esc(b.id)}')">Run again…</button><button class="sm" onclick="openGenerating('${esc(b.id)}')">Open</button>`:''}<button class="sm" onclick="bDiscard('${esc(b.id)}')">Discard</button>`}</div>
     </div></div>`; }).join('')}</div>` : '<div class="hint">No campaigns yet. Fill in the brief above and press Generate.</div>';
 }
 
@@ -2293,6 +2293,7 @@ function paintFoot(busy){
       <button class="sm" id="rvMwWords" onclick="mwOpen('${esc(R.id)}')" ${busy?'disabled':''}>Change the words…</button>
       <button class="sm ok" onclick="openPublish('${esc(R.id)}')" ${busy?'disabled':''}>Publish Ads →</button>
       <span class="spacer"></span><span id="rvSaved">${d.saved?'Picks saved':''}</span>`
+    : d.imported === 'instagram' ? `<span id="rvImported">The gym's own Instagram videos, added as they are or cut by the agent: nothing to generate or run again. A video with a flag goes up only on your Keep.</span>`
     : d.imported ? `<span id="rvImported">Real footage, added as it is. Each video is 9:16 already, so there is no Stories version to make and nothing to run again.</span>
       <button class="sm ok" onclick="openPublish('${esc(R.id)}')" ${busy?'disabled':''}>Publish Ads →</button>
       <span class="spacer"></span><span id="rvSaved">${d.saved?'Picks saved':''}</span>`
@@ -2686,6 +2687,47 @@ const avKindName = { real: 'The gym’s own videos', testimonial: 'Member testim
 const avUsable = (v) => !(v.problems?.[AV.kind]||[]).length;
 const avPicked = () => (AV.data?.videos||[]).filter(v => avUsable(v) && !AV.off.has(v.id));
 const avAreas = () => [...new Set([...(AV.areas||[]), ...(AV.area.trim() ? [AV.area.trim().toUpperCase()] : [])])];
+// ── Add Instagram videos (Stage B, 2026-12-18): the offer's ticked videos as one batch ─────────────────────────────
+const IGB = { data: null, offer: '', audience: '', areas: [], error: '' };
+const closeModal = () => { $('#gModal').innerHTML = ''; };
+async function igbOpen(){
+  Object.assign(IGB, { data: null, error: '', offer: (B.draft?.offer||'').trim(), audience: (B.draft?.audience||'').trim(), areas: (B.draft?.locations||[]).map(x=>String(x||'').trim()).filter(Boolean) });
+  $('#gModal').innerHTML = `<div class="modal"><div class="card" id="igbCard" style="max-width:760px;width:94vw"><h3>Add Instagram videos</h3><p class="hint">Loading…</p></div></div>`;
+  await igbLoad();
+}
+async function igbLoad(){
+  try { IGB.data = IGB.offer ? await api(`/api/client/${STATE.sel}/instagram/videos?offer=${encodeURIComponent(IGB.offer)}&audience=${encodeURIComponent(IGB.audience)}`) : await api(`/api/client/${STATE.sel}/instagram/videos`); IGB.error = ''; }
+  catch(e){ IGB.error = e.message; }
+  igbPaint();
+}
+function igbPaint(){
+  const box = $('#igbCard'); if (!box) return;
+  const D = IGB.data, P = D?.plan, byId = Object.fromEntries((D?.videos||[]).map(v=>[v.id,v]));
+  const none = !D?.videos?.length;
+  const tile = (id, note='') => { const v = byId[id]||{}; return `<div style="width:92px" title="${esc(v.read?.shows||id)}"><img src="${esc(v.thumb||'')}" style="width:92px;height:120px;object-fit:cover;border-radius:6px;background:#eee" alt=""><div class="hint" style="font-size:11px">${v.seconds!=null?`${Math.round(v.seconds)} s`:''}${note?` · ${esc(note)}`:''}</div></div>`; };
+  const areasOk = IGB.areas.length > 0, can = !!(P && P.add.length && areasOk && IGB.offer);
+  const why = !IGB.offer ? 'Type the offer the videos are for.' : !areasOk ? 'Name the area (one ad set each): the area around the gym, never the whole country.' : !P?.add.length ? 'No video is ticked for this offer yet: sort them on From Instagram.' : '';
+  box.innerHTML = `<h3>Add Instagram videos</h3>
+    ${IGB.error?`<div class="msg warn">${esc(IGB.error)}</div>`:''}
+    ${none?`<p class="hint">This gym's Instagram videos have not been read yet. Read them on Profile → From Instagram → Videos.</p>`:''}
+    <div class="row" style="gap:8px;flex-wrap:wrap"><label style="flex:2;min-width:220px">The offer<input id="igbOffer" value="${esc(IGB.offer)}" onchange="IGB.offer=this.value.trim();igbLoad()"></label>
+      <label style="flex:1;min-width:140px">Audience<input id="igbAud" value="${esc(IGB.audience)}" onchange="IGB.audience=this.value.trim();igbLoad()"></label>
+      <label style="flex:1;min-width:160px">Areas (comma between)<input id="igbAreas" value="${esc(IGB.areas.join(', '))}" onchange="IGB.areas=this.value.split(',').map(x=>x.trim()).filter(Boolean);igbPaint()"></label></div>
+    ${P?`<p style="margin:10px 0 4px"><b>${P.add.length} video${P.add.length===1?'':'s'} ticked for this offer</b>${P.cut.length?` · <span data-igb-cut>${P.cut.length} cut by the agent to the parts that matter (one small text call each, about US$${Math.max(0.01, P.usd).toFixed(2)})</span>`:''} · ${P.add.length*Math.max(1,IGB.areas.length)} ad${P.add.length*Math.max(1,IGB.areas.length)===1?'':'s'}</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap" data-igb-add>${P.add.map(id=>tile(id, P.cut.includes(id)?'cut':(byId[id]?.cut?'cut before':''))).join('')}</div>
+      ${P.left.length?`<p class="hint" style="margin-top:8px" data-igb-left><b>Left out:</b> ${P.left.map(l=>`${esc(l.id)} — ${esc(l.why)}`).join(' · ')}</p>`:''}`:''}
+    <p class="hint">Which videos go in is chosen on <a href="#/${esc(STATE.sel)}/instagram" onclick="closeModal()">Profile → From Instagram → Videos</a>. A video with a flag (a year, a season word…) is published only when you press Keep on it on Pick Ads.</p>
+    <div class="row" style="justify-content:flex-end;gap:8px"><span class="hint" id="igbWhy">${esc(why)}</span><button onclick="closeModal()">Cancel</button><button class="primary" id="igbGo" ${can?'':'disabled'} onclick="igbRun()">Add ${P?.add.length||0} video${P?.add.length===1?'':'s'} as a batch</button></div>`;
+}
+function igbRun(){
+  const P = IGB.data?.plan; if (!P) return;
+  if (STATE.run && !STATE.run.done) return toast('A run is going: wait for it to end.');
+  closeModal();
+  run({ kind:'instagram-videos-batch', gym:STATE.sel, words:{ offer:IGB.offer, audience:IGB.audience, locations:IGB.areas }, confirm:{ add:P.add.length, cut:P.cut.length } }, async()=>{
+    const id = (STATE.run?.lines||[]).map(l=>String(l.line||'').match(/^BATCH (\S+)/)?.[1]).find(Boolean);
+    if (id && STATE.run?.code === 0) openReview(id); else render();
+  });
+}
 async function avOpen(){
   Object.assign(AV, { data: null, off: new Set(), titles: {}, areas: null, area: '', offer: null, aud: null, error: '', notes: [], busy: false });
   $('#gModal').innerHTML = `<div class="modal"><div class="card" id="avCard" style="max-width:760px;width:94vw"><h3>Add finished videos</h3><p class="hint">Loading…</p></div></div>`;
@@ -5023,6 +5065,7 @@ function igvRow(v){
       ${v.no_file?`<div class="msg warn" style="margin:4px 0">${esc(v.no_file)} <label class="sm button" style="cursor:pointer;margin-left:6px"><input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" style="display:none" onchange="igvDrop('${v.id}',this.files[0])">Choose the file…</label></div>`:''}
       ${v.read?`<div style="font-size:13px;margin:2px 0">${v.read.shows?`<b>Shows:</b> ${esc(v.read.shows)}. `:''}${v.read.said?`<b>Says:</b> ${esc(v.read.said.slice(0,220))}${v.read.said.length>220?'…':''}`:'<i>nothing said</i>'}${v.read.screen.length?` <b>On screen:</b> ${v.read.screen.slice(0,4).map(esc).join(' · ')}`:''}${v.read.music?' · music':''}</div>`:''}
       ${v.read_error?`<div class="msg err">Could not be listened to: ${esc(v.read_error)}</div>`:''}${v.skip?`<div class="hint">${esc(v.skip)}</div>`:''}
+      ${f?.in && v.ready?.cut ? `<div class="hint" data-igv-cut>${v.cut?.url?`Cut by the agent to ${v.cut.seconds} s · <a href="${esc(v.cut.url)}" target="_blank" rel="noopener">play the cut ↗</a>`:`${esc(v.ready.why)}, when it is added to a batch.`}</div>`:''}
       ${(v.flags||[]).length?`<div class="chips" style="margin-top:4px">${v.flags.map(x=>igvFlag(v,x)).join('')}</div>`:''}
       ${v.caption?`<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">The post's caption (not in the ad)</summary><div class="hint" style="white-space:pre-wrap">${esc(v.caption)}</div></details>`:''}
     </div></div>`;

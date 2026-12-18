@@ -5793,3 +5793,55 @@ test("U86 Instagram videos on From Instagram (2026-12-18): the gym's videos sort
     assert.match((await (await fetch(`${panel.url}/api/client/${GYM}/instagram/videos/ig-U86d/file`, { method: "PUT", headers: { "content-type": "application/octet-stream", "x-panel-token": panel.token }, body: Buffer.from("not a video") })).json()).error, /MP4 or a MOV/);
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(used, { recursive: true, force: true }); rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test("U87 Instagram videos as a batch (Stage B, 2026-12-18): the offer's ticked videos with the plan said, low resolution left out, a run only on what was confirmed, the batch on Pick Ads, and the dialog on Generate Creatives", async () => {
+  const g = join(brands, GYM), dir = join(g, "instagram-videos");
+  const clip = (file, w = 720, h = 1280, seconds = 5) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=${w}x${h}:rate=10:duration=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=300:duration=${seconds}`, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file]);
+  const offer = "U87精實計畫", made = [];
+  try {
+    mkdirSync(join(dir, "files"), { recursive: true });
+    clip(join(dir, "files", "ig-U87a.mp4")); clip(join(dir, "files", "ig-U87b.mp4"), 360, 640);
+    const read = (text) => ({ phrases: [{ text, start: 1, end: 3, kind: "speech" }], screen: [], music: false, shows: "a class", to_camera: true, who: "women", before_after: false });
+    writeFileSync(join(dir, "videos.json"), JSON.stringify({ schema: 1, handle: "u87gym", choices: {}, videos: [
+      { id: "ig-U87a", file: "files/ig-U87a.mp4", seconds: 5, w: 720, h: 1280, sound: true, post: "https://www.instagram.com/reel/U87a/", read: read("快來參加U87精實計畫") },
+      { id: "ig-U87b", file: "files/ig-U87b.mp4", seconds: 5, w: 360, h: 640, sound: true, read: read("每天練就對了") },
+    ] }));
+    const d = await (await call(`/api/client/${GYM}/instagram/videos?offer=${encodeURIComponent(offer)}`)).json();
+    assert.deepEqual([d.plan.add, d.plan.cut], [["ig-U87a"], []]);
+    const low = d.videos.find((v) => v.id === "ig-U87b");
+    assert.deepEqual([low.fit.in, low.ready.ok], [false, false]); assert.match(low.fit.why, /low resolution \(360×640\)/);
+    // the run: the whole country refused, a confirmation that is not what is true now refused, then made
+    assert.equal((await call("/api/run", { method: "POST", body: { kind: "instagram-videos-batch", gym: GYM, words: { offer, locations: ["Singapore"] }, confirm: { add: 1, cut: 0 } } })).status, 400);
+    { const x = await call("/api/run", { method: "POST", body: { kind: "instagram-videos-batch", gym: GYM, words: { offer, locations: ["U87區"] }, confirm: { add: 2, cut: 0 } } }); assert.equal(x.status, 409, JSON.stringify(await x.json())); }
+    const r = await runAndWait({ kind: "instagram-videos-batch", gym: GYM, words: { offer, locations: ["U87區"], audience: "女性" }, confirm: { add: 1, cut: 0 } });
+    assert.equal(r.code, 0, r.lines.join("\n"));
+    const id = r.lines.map((l) => l.match(/^BATCH (\S+)/)?.[1]).find(Boolean); made.push(id);
+    assert.ok(id, "the run says the batch it made");
+    const b = (await (await call(`/api/client/${GYM}/batch-setup`)).json()).batches.find((x) => x.id === id);
+    assert.equal(b?.imported, "instagram");
+    const rv = await (await call(`/api/client/${GYM}/batch/${id}/review`)).json();
+    assert.equal(rv.imported, "instagram"); assert.equal(rv.ads.length, 1); assert.ok(rv.ads[0].video);
+    // a batch of these is never run
+    assert.equal((await call("/api/run", { method: "POST", body: { kind: "batch", gym: GYM, batch: id } })).status, 409);
+    // the dialog on Generate Creatives
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text); return result.value; };
+    const until = async (ready) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(ready), `never: ${ready}`); };
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u87${Math.random()}#/${GYM}/batch` }, sessionId); await loaded;
+    await until("!!document.querySelector('#igbOpen') && typeof B !== 'undefined' && !!B.draft");
+    await ev(`(() => { B.draft.offer = ${JSON.stringify(offer)}; B.draft.locations = ['U87區']; igbOpen(); })(); true`);
+    await until("!!document.querySelector('#igbGo') && /U87/.test(document.querySelector('#igbOffer')?.value || '') && !!IGB.data?.plan");
+    // ig-U87a is in the batch just made for this offer, so it is left out and said; nothing to add
+    assert.equal(await ev("document.querySelector('#igbGo').disabled"), true);
+    assert.match(await ev("document.querySelector('#igbWhy').textContent"), /No video is ticked/);
+    await call(`/api/client/${GYM}/instagram/videos/choose`, { method: "POST", body: { offer, id: "ig-U87a", choice: "in" } });
+    await ev("igbLoad(); true");
+    await until("document.querySelector('#igbGo') && !document.querySelector('#igbGo').disabled");
+    assert.match(await ev("document.querySelector('#igbGo').textContent"), /Add 1 video as a batch/);
+    assert.match(await ev("document.querySelector('#igbCard').textContent"), /1 video ticked for this offer · 1 ad/);
+    await ev("closeModal(); true");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    for (const id of made.filter(Boolean)) { rmSync(join(g, "outputs", id), { recursive: true, force: true }); rmSync(join(g, "batches", id), { recursive: true, force: true }); }
+  }
+});

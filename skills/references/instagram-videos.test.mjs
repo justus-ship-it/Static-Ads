@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { videosOf, squash, durationIn, programmesIn, fitFor, flagsOf, frameTimes, readInstagramVideos, readLibrary, writeLibrary, dropVideoFile, listenVideos, chooseVideo, videosForOffer, usedIn, findUses, IGV_DIR } from "./instagram-videos.mjs";
 import { fingerprint, sameFootage } from "./video-match.mjs";
+import { readiness, settleCut, shapeOf, batchPlan, addInstagramBatch, buildCutPrompt, IG_READY, INSTAGRAM, piecesFor, pausesOf, readVideo, toRead, LISTEN_PIECE, LISTEN_OVERLAP, soundOf } from "./instagram-videos.mjs";
+import { keptAds } from "./meta-publish.mjs";
 import { copyProblems, copyRules, seasonsIn, pastYearsIn } from "./draft-copy.mjs";
 
 const clip = (file, { w = 720, h = 1280, seconds = 3, mov = false } = {}) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=${w}x${h}:rate=10:duration=${seconds}`,
@@ -175,7 +177,7 @@ test("IV3 listened to and sorted for the owner's offer: his moves, and a video u
     writeFileSync(join(dir, "outputs", "b-40", "batch.json"), JSON.stringify({ offer: "40天川字肌計畫", ads: [{ folder: "101", offer: "40天川字肌計畫", video: { instagram: "ig-D" } }] }));
     mkdirSync(join(dir, "outputs", "_set-aside"), { recursive: true });
     writeFileSync(join(dir, "outputs", "_set-aside", "batch.json"), JSON.stringify({ ads: [{ video: { instagram: "ig-C" } }] }));
-    assert.deepEqual(usedIn(dir), { "ig-D": [{ batch: "b-40", offer: "40天川字肌計畫" }] }, "a set-aside folder does not count");
+    assert.deepEqual(usedIn(dir), { "ig-D": [{ batch: "b-40", folder: "101", offer: "40天川字肌計畫" }] }, "a set-aside folder does not count");
     rows = Object.fromEntries(videosForOffer(dir, { offer, now: NOW }).map((x) => [x.id, x]));
     assert.ok(!rows["ig-D"].in); assert.match(rows["ig-D"].why, /already in the b-40 batch for 40天川字肌計畫/); assert.equal(rows["ig-D"].used.length, 1);
     chooseVideo(dir, { offer, id: "ig-D", choice: "in" });
@@ -230,5 +232,116 @@ test("IV4 used before: the same footage found in the app's batches, an ad made f
     assert.equal(by["ig-good"].used[0].leads, 10, "each use carries its numbers");
     chooseVideo(dir, { offer, id: "ig-run", choice: "in" });
     assert.ok(Object.fromEntries(videosForOffer(dir, { offer, rows, now: NOW }).map((x) => [x.id, x]))["ig-run"].in, "one click overrides");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("IV5 the offer's videos as a batch: low resolution left out, a long one cut by the agent at sentence ends and clear of its flags, flagged ones kept only on the owner's Keep", async () => {
+  const { root, dir } = gym();
+  try {
+    // the rules, pure
+    assert.equal(readiness({ file: "f", w: 360, h: 640, seconds: 20 }).ok, false);
+    assert.match(readiness({ file: "f", w: 360, h: 640, seconds: 20 }).why, /low resolution \(360×640\)/);
+    assert.deepEqual(readiness({ file: "f", w: 720, h: 960, seconds: 30 }), { ok: true, cut: false, why: null }, "any shape is used as it is");
+    assert.equal(readiness({ file: "f", w: 720, h: 1280, seconds: 95 }).ok, false, "a long video not listened to cannot be cut");
+    assert.equal(readiness({ file: "f", w: 720, h: 1280, seconds: 95, read: { phrases: [] } }).cut, true);
+    assert.equal(readiness({ no_file: "x" }).ok, false);
+    assert.equal(shapeOf(720, 1280), "9x16"); assert.equal(shapeOf(720, 900), "4x5"); assert.equal(shapeOf(720, 960), "3x4");
+    const long = { seconds: 90, read: { phrases: [said("第一句話很長", 2, 8), said("第二句", 10, 14), said("2025年的活動", 20, 24), said("第四句", 30, 40), said("第五句", 50, 60)] } };
+    const flags = [{ start: 20, end: 24, label: "a year", words: "2025" }];
+    const c = settleCut([{ from: 4, to: 12, why: "hook" }, { from: 19, to: 26, why: "the year" }, { from: 31, to: 39, why: "middle" }], long, flags);
+    assert.deepEqual(c.ranges, [[1.85, 14.3], [29.85, 40.3]], "a stretch moves to its sentences' ends, with room before and after; the flagged one is dropped");
+    assert.equal(c.seconds, 22.9);
+    assert.match(settleCut([{ from: 2, to: 8, why: "x" }], long, []).error, /under 15 s/);
+    assert.deepEqual(settleCut([{ from: 1, to: 10.6, why: "ends just into the next sentence" }, { from: 29, to: 40, why: "x" }], long, []).ranges[0], [0.85, 10], "an end just inside the next sentence does not take it");
+    assert.match(settleCut([{ from: 20, to: 24, why: "x" }], long, flags).error, /left nothing/);
+    const tooMuch = settleCut([{ from: 0, to: 40, why: "a" }, { from: 49, to: 61, why: "b" }], long, []);
+    assert.ok(tooMuch.seconds <= IG_READY.cut[1], "never over the most an ad runs");
+    assert.match(buildCutPrompt({ ...long, read: long.read }, { offer: "六週精實體態計畫", flags }), /LEAVE OUT[\s\S]*2025/);
+
+    // the library: a long one (read), a low-resolution one, a short one with a flag, an unticked one
+    const igd = join(dir, IGV_DIR, "files"); mkdirSync(igd, { recursive: true });
+    clip(join(igd, "ig-Long.mp4"), { seconds: 70 }); clip(join(igd, "ig-Low.mp4"), { w: 360, h: 640, seconds: 10 }); clip(join(igd, "ig-Short.mp4"), { w: 720, h: 900, seconds: 12 });
+    const offer = "六週精實體態計畫";
+    writeLibrary(dir, { handle: "testgym", videos: [
+      { id: "ig-Long", post: "https://www.instagram.com/reel/Long/", file: "files/ig-Long.mp4", seconds: 70, w: 720, h: 1280, sound: true, read: { phrases: [said("你想改變嗎", 1, 4), said("我們的教練會陪你", 5, 12), said("每一次訓練都很有效", 13, 22), said("2025年冬天的活動", 30, 36), said("快來參加六週精實體態計畫", 40, 48)], screen: [] } },
+      { id: "ig-Low", file: "files/ig-Low.mp4", seconds: 10, w: 360, h: 640, sound: true, read: { phrases: [said("練起來")], screen: [] } },
+      { id: "ig-Short", file: "files/ig-Short.mp4", seconds: 12, w: 720, h: 900, sound: true, read: { phrases: [said("去年我們一起練", 1, 4)], screen: [{ text: "2025", start: 1, end: 3 }] } },
+      { id: "ig-None", seconds: 9, w: 720, h: 1280, read: null },
+    ] });
+    const plan = batchPlan(dir, { offer, rows: [], now: NOW });
+    assert.deepEqual(plan.add, ["ig-Long", "ig-Short"]); assert.deepEqual(plan.cut, ["ig-Long"]);
+    assert.deepEqual(plan.left.map((l) => l.id), [], "the low-resolution one is not even ticked");
+    const low = videosForOffer(dir, { offer, rows: [], now: NOW }).find((x) => x.id === "ig-Low");
+    assert.equal(low.in, false); assert.match(low.why, /low resolution/);
+
+    await assert.rejects(addInstagramBatch({ brandDir: dir, offer, locations: ["Singapore"], now: NOW, log: () => {} }), /whole country|Singapore/i);
+    let asked = null;
+    const ask = async (prompt) => { asked = prompt; return { stretches: [{ from: 1, to: 22, why: "the hook and the coaches" }, { from: 30, to: 36, why: "flagged: dropped" }, { from: 41, to: 47, why: "the offer" }], note: "keeps the coaches and the offer" }; };
+    const r = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], audience: "女性", ask, rows: [], now: NOW, log: () => {} });
+    assert.match(asked, /2025年冬天的活動/); assert.match(asked, /LEAVE OUT/);
+    assert.equal(r.videos, 2); assert.equal(r.ads, 2); assert.equal(r.cut, 1);
+    const out = join(dir, "outputs", r.batch_id), batch = JSON.parse(readFileSync(join(out, "batch.json"), "utf8"));
+    assert.equal(batch.imported, INSTAGRAM); assert.equal(JSON.parse(readFileSync(join(dir, "batches", r.batch_id, "brief.json"), "utf8")).imported, INSTAGRAM);
+    const [a1, a2] = batch.ads;
+    assert.equal(a1.video.kind, "instagram"); assert.equal(a1.video.instagram, "ig-Long"); assert.ok(a1.folder.endsWith("-instagram-video"));
+    assert.deepEqual(a1.video.cut.ranges, [[0.85, 22.3], [39.85, 48.3]]);
+    assert.ok(Math.abs(a1.video.seconds - 29.9) < 0.01);
+    assert.ok(existsSync(join(out, a1.video_file)) && existsSync(join(out, a1.file)));
+    const dur = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", join(out, a1.video_file)]).toString());
+    assert.ok(Math.abs(dur - 29.9) < 0.4, `the cut runs ${dur} s`);
+    assert.equal(a1.video.decide, undefined, "the flagged stretch is not in the cut, so nothing to decide");
+    assert.equal(a2.ratio, "4x5", "its own shape"); assert.ok(a2.video.decide?.some((d) => /2025/.test(d)), "a flag in the video goes to the owner");
+    // published only on his Keep: an ad not looked at counts as kept, this one must not
+    assert.deepEqual(keptAds(out, batch).map((a) => a.folder), [a1.folder]);
+    assert.equal(keptAds(out, batch)[0].video_kind, "instagram");
+    writeFileSync(join(out, "review.json"), JSON.stringify({ ads: { [a2.folder]: "keep" }, photos: {} }));
+    assert.equal(keptAds(out, batch).length, 2);
+    // used before: this batch now counts, and the cut is kept for the offer
+    assert.deepEqual(usedIn(dir)["ig-Long"].map((u) => u.batch), [r.batch_id]);
+    assert.equal(readLibrary(dir).videos.find((v) => v.id === "ig-Long").cut.seconds, 29.9);
+    // a second batch for the same offer: these are already in one, so they are left out and said; his click puts them back, and the cut is reused (no call)
+    const after = Object.fromEntries(videosForOffer(dir, { offer, rows: [], now: NOW }).map((x) => [x.id, x]));
+    assert.equal(after["ig-Long"].in, false); assert.match(after["ig-Long"].why, new RegExp(`already in the ${r.batch_id} batch for this offer`));
+    chooseVideo(dir, { offer, id: "ig-Long", choice: "in" });
+    const again = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], ask: async () => { throw new Error("no call expected"); }, rows: [], now: NOW, log: () => {} });
+    assert.notEqual(again.batch_id, r.batch_id);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("IV6 a long video is heard in pieces split at pauses, each put back in place; one read before is heard again with what was seen kept", async () => {
+  // pure: pieces end in the middle of the last pause before they would run over
+  assert.deepEqual(piecesFor(30, []), [[0, 30]]);
+  assert.deepEqual(piecesFor(100, [{ start: 25, end: 26 }, { start: 37, end: 38 }, { start: 70, end: 71 }]), [[0, 37.5], [37.5, 70.5], [70.5, 100]]);
+  assert.deepEqual(piecesFor(90, []), [[0, 40], [40, 80], [80, 90]], "no pause: cut at the most a piece runs");
+  assert.deepEqual(piecesFor(60, [{ start: 30, end: 31, db: -20 }, { start: 35, end: 36, db: -26 }, { start: 38, end: 38.6, db: -20 }]), [[0, 35.5], [35.5, 60]], "the deepest pause, not the latest shallow one");
+  const { root, dir } = gym();
+  try {
+    const f = join(root, "long.mp4");
+    // 90 s: a tone with a silent gap at 30–31 s and 62–63 s
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x568:rate=5:duration=90", "-f", "lavfi", "-i", "sine=frequency=300:duration=90",
+      "-af", "volume=enable='between(t,30,31)+between(t,62,63)':volume=0", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", f]);
+    const pauses = pausesOf(f);
+    assert.ok(pauses.some((p) => p.start > 29.5 && p.end < 31.5), JSON.stringify(pauses));
+    // the listener is sent the piece's own stretch, not the whole video (a first build sent the whole video for every piece)
+    const tmp3 = join(root, "piece.mp3"); writeFileSync(tmp3, soundOf(f, { from: 40, to: 70 }));
+    const secs = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", tmp3]).toString());
+    assert.ok(Math.abs(secs - 30) < 0.3, `a piece of 30 s, not ${secs}`);
+    const windows = [];
+    const models = { listen: async (file, w) => { windows.push(w); return { phrases: [{ text: "一句話", start: 2, end: 5, kind: "speech" }, { text: "drift", start: 999, end: 1000, kind: "speech" }], music: false, sounds: "" }; }, look: async () => { throw new Error("no look expected"); } };
+    const keep = { frames: "x.jpg", frame_times: [1], shows: "a class", screen: [{ text: "hi", start: 1, end: 2 }], to_camera: true, people: 2, who: "women", before_after: false };
+    const read = await readVideo(f, { models, framesDir: join(root, "frames"), key: "k", keep });
+    assert.equal(windows.length, 3); assert.ok(windows.every((w) => w && w.to - w.from <= LISTEN_PIECE + LISTEN_OVERLAP));
+    assert.ok(Math.abs(windows[0].to - (30.5 + LISTEN_OVERLAP)) < 0.3, JSON.stringify(windows));
+    assert.ok(Math.abs(windows[1].from - 30.5) < 0.3, "each piece is heard past its cut, the next starts at the cut");
+    assert.deepEqual(read.phrases.map((p) => p.text), ["一句話", "一句話", "一句話"], "a phrase timed outside its piece is dropped");
+    assert.ok(read.phrases.every((p) => p.end <= 90 && p.start >= 0 && p.end > p.start), "nothing outside the video");
+    assert.equal(read.phrases[0].start, 2); assert.ok(Math.abs(read.phrases[1].start - (windows[1].from + 2)) < 0.01, "each piece put back in place");
+    assert.equal(read.listen_v, 4);
+    const across = await readVideo(f, { framesDir: join(root, "frames"), key: "k2", keep, models: { look: async () => ({}), listen: async (file, w) => ({ phrases: w.from === 0 ? [{ text: "across the cut", start: 29, end: 33, kind: "speech" }] : w.from < 40 ? [{ text: "the cut", start: 0.2, end: 2.5, kind: "speech" }, { text: "next", start: 5, end: 7, kind: "speech" }] : [], music: true, sounds: "" }) } });
+    assert.deepEqual(across.phrases.map((p) => [p.text, p.start, p.end]), [["across the cut", 29, 33], ["next", windows[1].from + 5, windows[1].from + 7]].map(([t, a, b]) => [t, Math.round(a * 100) / 100, Math.round(b * 100) / 100]), "a sentence across the cut is taken whole from the piece it starts in"); assert.equal(read.shows, "a class", "what was seen is kept, no second look");
+    // a long video read before pieces is heard again; a short one is not; one too long to read is not
+    writeLibrary(dir, { videos: [{ id: "a", file: "f", seconds: 95, read: { phrases: [] } }, { id: "b", file: "f", seconds: 30, read: { phrases: [] } }, { id: "c", file: "f", seconds: 95, read: { phrases: [], listen_v: 4 } }, { id: "d", file: "f", seconds: 2000, read: { phrases: [] } }] });
+    assert.deepEqual(toRead(readLibrary(dir)).map((v) => v.id), ["a"]);
+    assert.match(readiness({ file: "f", w: 720, h: 1280, seconds: 2000, read: {} }).why, /too long to be read/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
