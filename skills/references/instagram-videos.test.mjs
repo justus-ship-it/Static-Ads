@@ -277,7 +277,7 @@ test("IV5 the offer's videos as a batch: low resolution left out, a long one cut
     await assert.rejects(addInstagramBatch({ brandDir: dir, offer, locations: ["Singapore"], now: NOW, log: () => {} }), /whole country|Singapore/i);
     let asked = null;
     const ask = async (prompt) => { asked = prompt; return { stretches: [{ from: 1, to: 22, why: "the hook and the coaches" }, { from: 30, to: 36, why: "flagged: dropped" }, { from: 41, to: 47, why: "the offer" }], note: "keeps the coaches and the offer" }; };
-    const r = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], audience: "女性", ask, rows: [], now: NOW, log: () => {} });
+    const r = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], audience: "女性", ask, finish: false, rows: [], now: NOW, log: () => {} });
     assert.match(asked, /2025年冬天的活動/); assert.match(asked, /LEAVE OUT/);
     assert.equal(r.videos, 2); assert.equal(r.ads, 2); assert.equal(r.cut, 1);
     const out = join(dir, "outputs", r.batch_id), batch = JSON.parse(readFileSync(join(out, "batch.json"), "utf8"));
@@ -303,7 +303,7 @@ test("IV5 the offer's videos as a batch: low resolution left out, a long one cut
     const after = Object.fromEntries(videosForOffer(dir, { offer, rows: [], now: NOW }).map((x) => [x.id, x]));
     assert.equal(after["ig-Long"].in, false); assert.match(after["ig-Long"].why, new RegExp(`already in the ${r.batch_id} batch for this offer`));
     chooseVideo(dir, { offer, id: "ig-Long", choice: "in" });
-    const again = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], ask: async () => { throw new Error("no call expected"); }, rows: [], now: NOW, log: () => {} });
+    const again = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], ask: async () => { throw new Error("no call expected"); }, finish: false, rows: [], now: NOW, log: () => {} });
     assert.notEqual(again.batch_id, r.batch_id);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -343,5 +343,70 @@ test("IV6 a long video is heard in pieces split at pauses, each put back in plac
     writeLibrary(dir, { videos: [{ id: "a", file: "f", seconds: 95, read: { phrases: [] } }, { id: "b", file: "f", seconds: 30, read: { phrases: [] } }, { id: "c", file: "f", seconds: 95, read: { phrases: [], listen_v: 4 } }, { id: "d", file: "f", seconds: 2000, read: { phrases: [] } }] });
     assert.deepEqual(toRead(readLibrary(dir)).map((v) => v.id), ["a"]);
     assert.match(readiness({ file: "f", w: 720, h: 1280, seconds: 2000, read: {} }).why, /too long to be read/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("IV7 Stage C, finished as an advert: the title in the speaker's own words, the tag clear of faces and words, a year card redrawn, 1080 wide, the end card; the rules alone", async () => {
+  const { titleProblems, placeLayout, coversFrom, withoutYear, cardWindow, lookTimes, boxesFrom, canvasOf, tagColour, linkLine } = await import("./finish-video.mjs");
+  // the title: words said, in order, short, never a year
+  assert.equal(titleProblems("每次訓練，都當最後一次", ["我每次訓練都當最後一次來訓練"]), null);
+  assert.match(titleProblems("每次都當最後一次的訓練", ["我每次訓練都當最後一次來訓練"]), /not words the speaker says/);
+  assert.match(titleProblems("一二三四五六七八九十一二三", ["一二三四五六七八九十一二三"]), /longer than 12/);
+  assert.match(titleProblems("Train like 2026 is yours", ["train like 2026 is yours today"]), /year/);
+  assert.equal(titleProblems("Every session counts", ["Honestly, every session counts here."]), null);
+  // where things go: the opening looked at closely; a face at the top left sends the tag right; words on every place for the title leave it out
+  assert.deepEqual(lookTimes(26).slice(0, 4), [0.3, 1.5, 3, 4.5]); assert.equal(lookTimes(26).length, 24);
+  const { W, H } = canvasOf(720, 1280); assert.deepEqual([W, H], [1080, 1920]); assert.equal(canvasOf(720, 900).H, 1350);
+  const face = { y0: 0.24, y1: 0.3, x0: 0.05, x1: 0.2 };
+  const L = placeLayout({ boxes: [{ t: 1, faces: [face], text: [] }], W, H, area: "信義區", title: "每次訓練都當最後一次" });
+  assert.ok(L.title && L.title.y0 < 0.2, "the title at the top, clear of the face below it");
+  assert.ok(L.tag.x0 > 0.5 && L.tag.y0 < 0.3, `the tag top right: ${JSON.stringify(L.tag)}`);
+  const busy = placeLayout({ boxes: [{ t: 1, faces: [], text: [{ words: "x", x0: 0, x1: 1, y0: 0.1, y1: 0.7 }] }], W, H, area: "Bishan", title: "Hello there" });
+  assert.equal(busy.title, null); assert.match(busy.notes[0], /no title/);
+  // a year on a card nobody says: redrawn without it; said, it is left alone; without its year a card that does not read → cannot
+  assert.equal(withoutYear("2026年有什麼"), "有什麼"); assert.equal(withoutYear("Q4 (2026)"), null); assert.equal(withoutYear("新的目標"), null);
+  const boxes = boxesFrom({ frames: [{ image: 2, faces: [], text: [{ words: "2026年有什麼", box: [500, 150, 560, 850], ink: "dark" }] }, { image: 3, faces: [], text: [{ words: "2026年有什麼", box: [505, 150, 560, 850], ink: "dark" }, { words: "2025", box: [100, 100, 150, 300], ink: "light" }] }] }, [1, 2, 3]);
+  const cv = coversFrom(boxes, ["我們今年一起練"]);
+  assert.deepEqual(cv.covers.map((c) => [c.to, c.from, c.until, c.ink]), [["有什麼", 2, 3, "dark"]]);
+  assert.deepEqual(cv.cannot.map((c) => c.words), ["2025"]);
+  assert.deepEqual(coversFrom(boxes, ["2026年有什麼新的目標"]).covers, [], "a year that is said is not a card to redraw (its sentence is cut out instead)");
+  // the window: as long as the box looks as it does when read, at most 1.5 s either way
+  const grey = (v) => Array(128).fill(v), series = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((t, i) => ({ t: 1 + t, g: grey(i >= 2 && i <= 7 ? 200 : 60) }));
+  const win = cardWindow(series, { at: 1.5, from: 1.4, until: 1.6 }); assert.deepEqual([win.from, win.until], [1.2, 1.8]);
+  assert.equal(tagColour({ brand_lock: { colors: { primary: { hex: "#211551" }, accent: { hex: "#D6001C" } } } }), "#D6001C");
+  assert.equal(linkLine("zh"), "點進連結"); assert.equal(linkLine("en"), "Click the link below");
+
+  // a real finished video: ffmpeg and Chrome, the models faked
+  const { root, dir } = gym();
+  try {
+    writeFileSync(join(dir, "gym-profile.json"), JSON.stringify({ display_name: "Test Gym", locale: { meta_locale: "zh_TW", languages: ["zh_TW"] }, brand_lock: { colors: { accent: { hex: "#D6001C" } } } }));
+    const igd = join(dir, IGV_DIR, "files"); mkdirSync(igd, { recursive: true });
+    clip(join(igd, "ig-Fin.mp4"), { seconds: 8 });
+    const offer = "六週精實體態計畫";
+    writeLibrary(dir, { handle: "testgym", videos: [{ id: "ig-Fin", file: "files/ig-Fin.mp4", seconds: 8, w: 720, h: 1280, sound: true,
+      read: { phrases: [said("每次訓練都當最後一次", 0.5, 3), said("快來參加", 4, 6)], screen: [{ text: "2026年有什麼", start: 2, end: 4 }] } }] });
+    const looks = [], asks = [];
+    const look = async (images, q, schema) => { looks.push(images.length); return { frames: images.map((_, i) => ({ image: i + 1, faces: [[240, 50, 300, 200]], text: i >= 1 && i <= 3 ? [{ words: "2026年有什麼", box: [500, 150, 560, 850], ink: "dark" }] : [] })) }; };
+    const ask = async (prompt) => { asks.push(prompt); return { title: "每次訓練都當最後一次" }; };
+    const r = await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區", "BISHAN"], ask, look, rows: [], now: NOW, log: () => {} });
+    assert.equal(r.ads, 2); assert.deepEqual(looks, [7], "one look at the frames (the opening closely, the rest half a second apart), shared by every area"); assert.equal(asks.length, 1, "one title call for a video not cut");
+    const out = join(dir, "outputs", r.batch_id), batch = JSON.parse(readFileSync(join(out, "batch.json"), "utf8"));
+    const [a1, a2] = batch.ads;
+    assert.deepEqual([a1.video.finish.title, a1.video.finish.tag, a2.video.finish.tag], ["每次訓練都當最後一次", "信義區", "Bishan"]);
+    assert.deepEqual(a1.video.finish.covers.map((c) => c.to), ["有什麼"]);
+    assert.equal(a1.video.decide, undefined, "the year card is redrawn, so it is no longer for the owner to decide");
+    const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=width,height,codec_type", "-of", "json", join(out, a1.video_file)]).toString());
+    const vs = probe.streams.find((x) => x.codec_type === "video");
+    assert.deepEqual([vs.width, vs.height], [1080, 1920]); assert.ok(probe.streams.some((x) => x.codec_type === "audio"));
+    assert.ok(Math.abs(Number(probe.format.duration) - 11.5) < 0.3, `8 s and the 3.5 s end card: ${probe.format.duration}`);
+    assert.equal(a1.video.seconds, 11.5);
+    // the tag is in the picture: the red of the gym's colour where the layout put it (top right, the face being top left)
+    const px = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", "2", "-i", join(out, a1.video_file), "-frames:v", "1", "-vf", "crop=1080:1920:0:0,scale=108:192", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    const red = (x, y) => { const i = (y * 108 + x) * 3; return px[i] > 170 && px[i + 1] < 70 && px[i + 2] < 80; };
+    let right = 0, left = 0; for (let y = 25; y < 60; y++) for (let x = 0; x < 108; x++) if (red(x, y)) (x > 54 ? right++ : left++);
+    assert.ok(right > 20 && right > left * 3, `the tag's red is top right (${right} vs ${left})`);
+    // a second batch reuses the look and the title: no call
+    chooseVideo(dir, { offer, id: "ig-Fin", choice: "in" });
+    await addInstagramBatch({ brandDir: dir, offer, locations: ["信義區"], ask: async () => { throw new Error("no call expected"); }, look: async () => { throw new Error("no look expected"); }, rows: [], now: NOW, log: () => {} });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -5845,3 +5845,53 @@ test("U87 Instagram videos as a batch (Stage B, 2026-12-18): the offer's ticked 
     for (const id of made.filter(Boolean)) { rmSync(join(g, "outputs", id), { recursive: true, force: true }); rmSync(join(g, "batches", id), { recursive: true, force: true }); }
   }
 });
+
+test("U88 the ads exported as a zip (2026-12-18): what can be exported, a run that writes the zip to the gym's exports, the download, and the dialog on Generate Creatives and Publish Ads", async () => {
+  const g = join(brands, GYM), id = "2026-12-18-u88-batch", out = join(g, "outputs", id), made = [];
+  try {
+    const folder = "101-c01-u88-t1";
+    mkdirSync(join(out, folder, "4x5"), { recursive: true }); mkdirSync(join(g, "batches", id), { recursive: true });
+    writeFileSync(join(out, folder, "4x5", `${folder}_4x5_v1.png`), Buffer.from("png u88".padEnd(300, ".")));
+    writeFileSync(join(out, "batch.json"), JSON.stringify({ ads: [{ folder, file: `${folder}/4x5/${folder}_4x5_v1.png`, ratio: "4x5", location: "U88 AREA", photos: ["g01"], words: { offer: "U88 Offer", location: "U88 AREA" } }], photos: [] }));
+    writeFileSync(join(g, "batches", id, "brief.json"), JSON.stringify({ offer: "U88 Offer", locations: ["U88 AREA"] }));
+    const v = await (await call(`/api/client/${GYM}/export`)).json();
+    const row = v.batches.find((b) => b.id === id);
+    assert.deepEqual([row?.kept, row?.ticked], [1, true]);
+    assert.equal((await call("/api/run", { method: "POST", body: { kind: "gym-export", gym: GYM, batches: [] } })).status, 400, "nothing ticked");
+    assert.equal((await call("/api/run", { method: "POST", body: { kind: "gym-export", gym: GYM, batches: ["no-such-batch"] } })).status, 400);
+    const r = await runAndWait({ kind: "gym-export", gym: GYM, batches: [id] });
+    assert.equal(r.code, 0, r.lines.join("\n"));
+    const file = r.lines.map((l) => l.match(/^EXPORT (\S+)/)?.[1]).find(Boolean); made.push(file);
+    assert.match(file, /-ads-\d{4}-\d{2}-\d{2}(-\d+)?\.zip$/);
+    const listed = (await (await call(`/api/client/${GYM}/export`)).json()).exports.find((e) => e.file === file);
+    assert.ok(listed, "the new zip is listed");
+    const dl = await call(listed.url);
+    assert.equal(dl.status, 200); assert.equal(dl.headers.get("content-type"), "application/zip");
+    const buf = Buffer.from(await dl.arrayBuffer());
+    assert.equal(buf.readUInt32LE(0), 0x04034b50, "a zip");
+    assert.ok(buf.includes(Buffer.from(`${id}/U88 Area/${folder}_4x5.png`)), "the ad in its batch and ad set");
+    assert.equal((await call(`/api/client/${GYM}/exports/..%2Fgym-profile.json`)).status, 400);
+    assert.equal((await call(`/api/client/${GYM}/exports/none.zip`)).status, 404);
+    // the dialog
+    const { cdp, sessionId } = browser;
+    const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text); return result.value; };
+    const until = async (ready) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(ready), `never: ${ready}`); };
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u88${Math.random()}#/${GYM}/batch` }, sessionId); await loaded;
+    await until(`!!document.querySelector('#exOpen') && !!document.querySelector('[data-export="${id}"]')`);
+    await ev(`document.querySelector('[data-export="${id}"]').click(); true`);
+    await until(`!!document.querySelector('#exGo') && !!document.querySelector('[data-ex="${id}"]')`);
+    assert.equal(await ev("document.querySelector('#exGo').disabled"), false);
+    assert.match(await ev("document.querySelector('#exGo').textContent"), /^Export 1 ad$/);
+    assert.equal(await ev("EX.on.size"), 1, "opened from a batch, only that batch is ticked");
+    assert.ok(await ev(`[...document.querySelectorAll('[data-ex-file]')].some((x) => x.dataset.exFile === ${JSON.stringify(file)})`), "earlier exports are offered for download");
+    await ev(`document.querySelector('[data-ex="${id}"] input').click(); true`);
+    assert.equal(await ev("document.querySelector('#exGo').disabled"), true);
+    assert.match(await ev("document.querySelector('#exWhy').textContent"), /Tick at least one batch/);
+    await ev("closeModal(); true");
+    const l2 = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u88b${Math.random()}#/${GYM}/exports` }, sessionId); await l2;
+    await until("!!document.querySelector('#exOpenPb')");
+  } finally {
+    rmSync(out, { recursive: true, force: true }); rmSync(join(g, "batches", id), { recursive: true, force: true });
+    for (const f of made.filter(Boolean)) rmSync(join(g, "exports", f), { force: true });
+  }
+});

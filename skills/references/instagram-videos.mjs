@@ -37,6 +37,9 @@ import { ALWAYS_NEVER, PRICE_RE, WEIGHT_RE, SEASON_WORDS, seasonsIn, yearsIn } f
 import { cached, sameFootage, stillIn, distance, FP } from "./video-match.mjs";
 import { allRows, readHistory, PICTURES_DIR } from "./meta-results.mjs";
 import { medianCpl, isActive } from "./what-wins.mjs";
+import { lookBoxes, coversFrom, finishVideo, titleProblems, buildTitlePrompt, TITLE_SCHEMA, tagColour, FINISH_V, USD_PER_FINISH } from "./finish-video.mjs";
+import { gymLanguage } from "./draft-copy.mjs";
+import { titleCase } from "./client-config.mjs";
 
 export const IGV_DIR = "instagram-videos";
 export const IGV_FILE = "videos.json";
@@ -557,7 +560,7 @@ export function shapeOf(w, h) {
 
 const CUT_SCHEMA = { type: "OBJECT", properties: {
   stretches: { type: "ARRAY", items: { type: "OBJECT", properties: { from: { type: "NUMBER" }, to: { type: "NUMBER" }, why: { type: "STRING" } }, required: ["from", "to", "why"] } },
-  note: { type: "STRING" } }, required: ["stretches", "note"] };
+  note: { type: "STRING" }, title: { type: "STRING" } }, required: ["stretches", "note", "title"] };
 const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
 /** The question for one long video: what it says and shows, with the seconds, and what must be left out. */
@@ -578,7 +581,7 @@ export function buildCutPrompt(v, { offer, audience = "", flags = [] }) {
     ...(r.screen?.length ? ["", "WORDS ON SCREEN (seconds):", ...r.screen.map((x) => `[${x.start.toFixed(1)}–${x.end.toFixed(1)}] ${x.text}`)] : []),
     ...(r.shows ? ["", `WHAT IT SHOWS: ${r.shows}`] : []),
     ...(flags.length ? ["", "LEAVE OUT (seconds):", ...flags.map((f) => `[${f.start.toFixed(1)}–${f.end.toFixed(1)}] ${f.label}: ${f.words}`)] : []),
-    "", "Answer with the stretches (from, to in seconds, and why each is kept) and a one-line note on what the cut keeps.",
+    "", "Answer with the stretches (from, to in seconds, and why each is kept), a one-line note on what the cut keeps, and a title for its opening seconds: the strongest few words the speaker really says in the stretches kept, copied exactly (at most 12 Chinese characters, or 6 words), never a year, a price or a promise of a result.",
   ].join("\n");
 }
 
@@ -634,18 +637,27 @@ export function makeCut(file, ranges, out, { sound = true } = {}) {
   return out;
 }
 
-/** The cut of one long video, planned by the agent (one text call) and made by ffmpeg; kept on the video and reused while its plan stands. */
-export async function cutVideo(gymDir, id, { offer, audience = "", ask = null, now = new Date(), log = () => {} }) {
+/**
+ * A year written on the picture that nobody says in the video (Stage C): its card is redrawn without the year when the
+ * video is finished, so it is no reason to leave a stretch out. Every other flag is.
+ */
+export function redrawable(f, v) {
+  if (f.kind !== "year" || f.where !== "on screen") return false;
+  return !(v.read?.phrases || []).some((p) => p.kind !== "lyrics" && yearsIn(p.text).includes(f.words));
+}
+/** The cut of one long video, planned by the agent (one text call) and made by ffmpeg; kept on the video and reused while its plan stands. `strict`: every flag leaves its stretch out (a year card that could not be redrawn). */
+export async function cutVideo(gymDir, id, { offer, audience = "", ask = null, now = new Date(), log = () => {}, strict = false }) {
   const dir = dirOf(gymDir), lib = readLibrary(gymDir), v = lib.videos.find((x) => x.id === id);
   if (!v) throw new Error(`no video ${id}`);
-  const flags = flagsOf(v, { now }), key = offerKey(offer);
-  if (v.cut?.offer === key && v.cut.file && existsSync(join(dir, v.cut.file))) return { ...v.cut, reused: true };
-  const answer = await (ask || (async (prompt) => { const { callVision } = await import("./check-visual.mjs"); return callVision(null, prompt, CUT_SCHEMA); }))(buildCutPrompt(v, { offer, audience, flags }));
+  const all = flagsOf(v, { now }), flags = strict ? all : all.filter((f) => !redrawable(f, v)), key = offerKey(offer);
+  if (v.cut?.offer === key && v.cut.file && existsSync(join(dir, v.cut.file)) && (!strict || v.cut.strict)) return { ...v.cut, reused: true };
+  // a cut made again strictly re-settles the agent's own stretches: no second call
+  const answer = strict && v.cut?.offer === key && v.cut.asked ? { stretches: v.cut.asked, note: v.cut.note, title: v.cut.title } : await (ask || (async (prompt) => { const { callVision } = await import("./check-visual.mjs"); return callVision(null, prompt, CUT_SCHEMA); }))(buildCutPrompt(v, { offer, audience, flags }));
   const settled = settleCut(answer?.stretches, v, flags);
   if (settled.error) throw new Error(settled.error);
   const tag = createHash("sha256").update(JSON.stringify(settled.ranges)).digest("hex").slice(0, 6), file = `cuts/${id}-${tag}.mp4`;
   if (!existsSync(join(dir, file))) makeCut(join(dir, v.file), settled.ranges, join(dir, file), { sound: v.sound !== false });
-  const cut = { offer: key, ranges: settled.ranges, why: settled.why, note: String(answer?.note || "").slice(0, 200), seconds: settled.seconds, file, by: "agent", made: now.toISOString() };
+  const cut = { offer: key, ranges: settled.ranges, why: settled.why, note: String(answer?.note || "").slice(0, 200), title: String(answer?.title || "").trim().slice(0, 60) || null, asked: (answer?.stretches || []).map((x) => ({ from: x.from, to: x.to, why: String(x.why || "").slice(0, 160) })), ...(strict ? { strict: true } : {}), seconds: settled.seconds, file, by: "agent", made: now.toISOString() };
   const fresh = readLibrary(gymDir), fv = fresh.videos.find((x) => x.id === id); if (fv) { fv.cut = cut; writeLibrary(gymDir, fresh); }
   log(`${id}: cut to ${settled.seconds} s from ${Math.round(v.seconds)} s (${settled.ranges.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")})`);
   return cut;
@@ -661,14 +673,51 @@ export function batchPlan(gymDir, { offer, audience = "", rows = null, now = new
     if (add.length >= IG_READY.videos) { left.push({ id: r.id, why: `a batch takes ${IG_READY.videos} videos at most` }); continue; }
     add.push(r.id); if (ready.cut && !(v.cut?.offer === offerKey(offer) && v.cut.file && existsSync(join(dirOf(gymDir), v.cut.file)))) cut.push(r.id);
   }
-  return { add, cut, left, usd: Math.round(cut.length * USD_PER_CUT * 1000) / 1000 };
+  return { add, cut, left, usd: Math.round((cut.length * USD_PER_CUT + add.length * USD_PER_FINISH) * 1000) / 1000 };
 }
 
 /**
  * The offer's ticked videos as ONE new batch: one ad a video and location, a long one cut first; a video whose cut
  * fails is left out and said. Nothing that exists is written over. Returns { batch_id, ads, videos, left }.
  */
-export async function addInstagramBatch({ brandDir, batchId = null, offer, locations, audience = null, ask = null, rows = null, now = new Date(), log = console.log }) {
+/**
+ * What finishing a video needs (Stage C), kept on the video by the file it is made from: where faces and laid-over words
+ * are (one look at its frames), the title (the cut's, else one small text call; always words said in what is kept),
+ * the year cards to redraw and the ones that cannot be. A look that fails finishes the video with the tag in its usual
+ * place and no title, and says so (the ad is looked at on Pick Ads like any).
+ */
+export async function finishInputs(gymDir, id, { cut = null, offer, ask = null, look = null, log = () => {} }) {
+  const dir = dirOf(gymDir), lib = readLibrary(gymDir), v = lib.videos.find((x) => x.id === id);
+  const rel = cut?.file || v.file, abs = join(dir, rel), seconds = cut?.seconds || v.seconds, notes = [];
+  const said = (v.read?.phrases || []).filter((p) => p.kind !== "lyrics" && (!cut || cut.ranges.some(([a, b]) => p.start < b && a < p.end))).map((p) => p.text);
+  const cache = v.finish?.[rel]?.v === FINISH_V ? { ...v.finish[rel] } : { v: FINISH_V, titles: {} };
+  if (!cache.boxes) {
+    try {
+      const lookFn = look || (async (images, q, schema) => { const { callVision } = await import("./check-visual.mjs"); return callVision(images, q, schema); });
+      cache.boxes = await lookBoxes(abs, seconds, { look: lookFn, tmp: join(dir, ".finish-look", id) });
+    } catch (e) { notes.push(`the frames could not be looked at (${e.message.slice(0, 120)}): the area tag is in its usual place without checking faces, and there is no title`); log(`${id}: ${notes.at(-1)}`); }
+    finally { rmSync(join(dir, ".finish-look"), { recursive: true, force: true }); }
+  }
+  const key = offerKey(offer);
+  let title = null;
+  if (cache.boxes && said.length) {
+    if (cut?.title && !titleProblems(cut.title, said)) title = cut.title;
+    else if (cache.titles?.[key] !== undefined) title = cache.titles[key];
+    else {
+      try {
+        const a = await (ask || (async (prompt, schema) => { const { callVision } = await import("./check-visual.mjs"); return callVision(null, prompt, schema); }))(buildTitlePrompt({ said, offer, lang: /[\u3400-\u9fff]/.test(said.join("")) ? "zh" : "en" }), TITLE_SCHEMA);
+        const why = titleProblems(a?.title, said); title = why ? null : String(a.title).trim();
+        if (why) notes.push(`no title: the one proposed was ${why}`);
+      } catch (e) { notes.push(`no title: ${e.message.slice(0, 120)}`); }
+      cache.titles = { ...(cache.titles || {}), [key]: title };
+    }
+  }
+  if (cache.boxes) { const fresh = readLibrary(gymDir), fv = fresh.videos.find((x) => x.id === id); if (fv) { fv.finish = { ...(fv.finish || {}), [rel]: cache }; writeLibrary(gymDir, fresh); } }
+  const { covers, cannot } = cache.boxes ? coversFrom(cache.boxes, said) : { covers: [], cannot: [] };
+  return { boxes: cache.boxes || [], title, covers, cannot, notes, said };
+}
+
+export async function addInstagramBatch({ brandDir, batchId = null, offer, locations, audience = null, ask = null, look = null, finish = true, rows = null, now = new Date(), log = console.log }) {
   const gymDir = resolve(brandDir), dir = dirOf(gymDir);
   const { validateInputs } = await import("./render-composites.mjs");
   const errs = [];
@@ -683,38 +732,70 @@ export async function addInstagramBatch({ brandDir, batchId = null, offer, locat
   const briefDir = join(gymDir, "batches", id), out = join(gymDir, "outputs", id);
   if (existsSync(briefDir) || existsSync(out)) throw new Error(`a batch called ${id} is already there: nothing is written over it`);
   const lib = readLibrary(gymDir), byId = new Map(lib.videos.map((v) => [v.id, v])), left = [...plan.left], made = [];
+  const profile = readJson(join(gymDir, "gym-profile.json")) || {}, lang = gymLanguage(profile), colour = tagColour(profile);
   for (const vid of plan.add) {
     const v = byId.get(vid), ready = readiness(v);
-    let file = join(dir, v.file), seconds = v.seconds, cut = null;
+    let file = join(dir, v.file), seconds = v.seconds, cut = null, fin = null;
     if (ready.cut) {
       try { cut = await cutVideo(gymDir, vid, { offer, audience: audience || "", ask, now, log }); file = join(dir, cut.file); seconds = cut.seconds; }
       catch (e) { left.push({ id: vid, why: `could not be cut: ${e.message}` }); log(`${vid}: left out — could not be cut (${e.message})`); continue; }
     }
-    made.push({ v, file, seconds, cut });
+    if (finish) {
+      fin = await finishInputs(gymDir, vid, { cut, offer, ask, look, log });
+      // a year card that cannot be redrawn: the cut is made again without its stretch (no second call)
+      if (fin.cannot.length && cut) {
+        try { cut = await cutVideo(gymDir, vid, { offer, audience: audience || "", ask, now, log, strict: true }); file = join(dir, cut.file); seconds = cut.seconds; fin = await finishInputs(gymDir, vid, { cut, offer, ask, look, log }); log(`${vid}: cut again without the year card that could not be redrawn`); }
+        catch (e) { left.push({ id: vid, why: `a year on the picture could not be redrawn or cut out: ${e.message}` }); continue; }
+      }
+    }
+    made.push({ v, file, seconds, cut, fin });
   }
   if (!made.length) throw new Error(`no video could be added: ${left.map((l) => `${l.id} ${l.why}`).join("; ")}`);
   mkdirSync(briefDir, { recursive: true }); mkdirSync(out, { recursive: true });
   const slug = (x) => String(x).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "area";
-  const ads = []; let no = 101;
-  made.forEach(({ v, file, seconds, cut }, i) => locations.forEach((location, li) => {
-    const cand = `v${String(i + 1).padStart(2, "0")}`, name = `${cand}-${slug(location)}`, folder = `${no++}-${name}-instagram-video`, stem = `${folder}/video/${name}_v1`;
-    mkdirSync(join(out, folder, "video"), { recursive: true });
-    copyFileSync(file, join(out, `${stem}.mp4`));
-    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", String(Math.min(1, Math.max(0, seconds - 0.3))), "-i", file, "-frames:v", "1", "-q:v", "2", join(out, `${stem}.jpg`)]);
-    const flags = flagsOf(v, { now }).filter((f) => !cut || cut.ranges.some(([a, b]) => f.start < b && a < f.end));
+  const ads = []; let no = 101, vi = 0;
+  const tmp = join(out, ".finish");
+  for (const { v, file, seconds: plain, cut, fin } of made) {
+    const cand = `v${String(++vi).padStart(2, "0")}`, mine = [];
+    try {
+      for (const [li, location] of locations.entries()) {
+        const name = `${cand}-${slug(location)}`, folder = `${no + mine.length}-${name}-instagram-video`, stem = `${folder}/video/${name}_v1`;
+        mkdirSync(join(out, folder, "video"), { recursive: true }); mine.push(folder);
+        let seconds = plain, done = null;
+        // Stage C: the area tag, the title, the redrawn year cards, 1080 wide, the end card
+        if (fin) { done = await finishVideo({ src: file, out: join(out, `${stem}.mp4`), area: titleCase(location), offer, lang, colour, title: fin.title, boxes: fin.boxes, covers: fin.covers, tmp }); seconds = done.seconds; }
+        else copyFileSync(file, join(out, `${stem}.mp4`));
+        execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", String(Math.min(1, Math.max(0, seconds - 0.3))), "-i", join(out, `${stem}.mp4`), "-frames:v", "1", "-q:v", "2", join(out, `${stem}.jpg`)]);
+        ads.push(adFor({ v, cut, fin, done, seconds, cand, folder, stem, location, li }));
+      }
+      no += mine.length;
+    } catch (e) {
+      for (const f of mine) rmSync(join(out, f), { recursive: true, force: true });
+      while (ads.length && mine.includes(ads.at(-1).folder)) ads.pop();
+      left.push({ id: v.id, why: `could not be finished: ${e.message}` }); log(`${v.id}: left out — could not be finished (${e.message})`);
+    }
+  }
+  rmSync(tmp, { recursive: true, force: true });
+  function adFor({ v, cut, fin, done, seconds, cand, folder, stem, location, li }) {
+    // a year card redrawn without its year is no longer a flag; one that could not be redrawn still is
+    const covered = new Set((fin?.covers || []).flatMap((c) => c.years));
+    const flags = flagsOf(v, { now }).filter((f) => !cut || cut.ranges.some(([a, b]) => f.start < b && a < f.end)).filter((f) => !(f.kind === "year" && f.where === "on screen" && covered.has(f.words)));
     const said = (v.read?.phrases || []).filter((p) => p.kind !== "lyrics" && (!cut || cut.ranges.some(([a, b]) => p.start < b && a < p.end))).map((p) => p.text);
-    ads.push({ folder, file: `${stem}.jpg`, video_file: `${stem}.mp4`, candidate: cand, location, location_index: li, photos: [], photo_files: [], treatment: "video-instagram", style: "video", palette: null, ratio: shapeOf(v.w, v.h) || "9x16", format: "presenter-video",
-      video: { kind: INSTAGRAM, instagram: v.id, post: v.post || null, title: v.read?.shows || null, seconds, words: said, notes: [],
+    return { folder, file: `${stem}.jpg`, video_file: `${stem}.mp4`, candidate: cand, location, location_index: li, photos: [], photo_files: [], treatment: "video-instagram", style: "video", palette: null, ratio: shapeOf(v.w, v.h) || "9x16", format: "presenter-video",
+      video: { kind: INSTAGRAM, instagram: v.id, post: v.post || null, title: v.read?.shows || null, seconds, words: said, notes: [...(fin?.notes || []), ...(done?.notes || [])],
         ...(cut ? { cut: { from: Math.round(v.seconds), ranges: cut.ranges, why: cut.why, note: cut.note } } : {}),
+        ...(done ? { finish: { v: FINISH_V, title: done.title, tag: titleCase(location), end_card: true, width: done.w, covers: done.covers } } : {}),
         ...(flags.length ? { decide: flags.map((f) => `${f.label}: “${f.words}” (${f.where}, ${clock(f.start)})`) } : {}) },
-      crop: [], words: { location, audience, offer, free: false }, replaced: null });
-  }));
-  const at = now.toISOString(), secs = Math.round(made.reduce((t, m) => t + m.seconds, 0));
-  writeFileSync(join(briefDir, "brief.json"), JSON.stringify({ batch_id: id, offer, locations, audience, free: false, generated: 0, real: [], imported: INSTAGRAM, instagram: made.map((m) => m.v.id) }, null, 2) + "\n");
-  writeFileSync(join(out, "batch.json"), JSON.stringify({ batch_id: id, made: at, imported: INSTAGRAM, ratio: "4x5", image_calls: 0, image_calls_this_run: 0, photos: [], videos: { instagram: made.length }, video_seconds: secs, failed: left.map((l) => ({ candidate: l.id, failures: [l.why] })), ads }, null, 2) + "\n");
+      crop: [], words: { location, audience, offer, free: false }, replaced: null };
+  }
+  if (!ads.length) { rmSync(out, { recursive: true, force: true }); rmSync(briefDir, { recursive: true, force: true }); throw new Error(`no video could be added: ${left.map((l) => `${l.id} ${l.why}`).join("; ")}`); }
+  const kept = made.filter((m) => ads.some((a) => a.video.instagram === m.v.id));
+  const at = now.toISOString(), secs = Math.round(ads.filter((a) => a.location_index === 0).reduce((t, a) => t + a.video.seconds, 0));
+  writeFileSync(join(briefDir, "brief.json"), JSON.stringify({ batch_id: id, offer, locations, audience, free: false, generated: 0, real: [], imported: INSTAGRAM, instagram: kept.map((m) => m.v.id) }, null, 2) + "\n");
+  writeFileSync(join(out, "batch.json"), JSON.stringify({ batch_id: id, made: at, imported: INSTAGRAM, ratio: "4x5", image_calls: 0, image_calls_this_run: 0, photos: [], videos: { instagram: kept.length }, video_seconds: secs, failed: left.map((l) => ({ candidate: l.id, failures: [l.why] })), ads }, null, 2) + "\n");
   writeFileSync(join(out, "progress.json"), JSON.stringify({ batch_id: id, run: "import", started: at, stage: "done", calls: 0, ads: ads.length, failed: left.length, error: null, photos: {}, updated: at, image_calls: 0 }, null, 2) + "\n");
-  log(`${id}: ${made.length} video${made.length === 1 ? "" : "s"} as ${ads.length} ad${ads.length === 1 ? "" : "s"} (${made.filter((m) => m.cut).length} cut by the agent)${left.length ? `; left out: ${left.map((l) => `${l.id} (${l.why})`).join("; ")}` : ""}.`);
-  return { batch_id: id, ads: ads.length, videos: made.length, cut: made.filter((m) => m.cut).length, left, dir: out };
+  log(`${id}: ${kept.length} video${kept.length === 1 ? "" : "s"} as ${ads.length} ad${ads.length === 1 ? "" : "s"} (${kept.filter((m) => m.cut).length} cut by the agent${finish ? ", each finished with the area tag and an end card" : ""})${left.length ? `; left out: ${left.map((l) => `${l.id} (${l.why})`).join("; ")}` : ""}.`);
+  return { batch_id: id, ads: ads.length, videos: kept.length, cut: kept.filter((m) => m.cut).length, left, dir: out };
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────

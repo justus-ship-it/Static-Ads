@@ -23,7 +23,7 @@
  */
 
 import { createServer } from "http";
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, rmSync, renameSync, mkdtempSync, openSync, readSync, closeSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, realpathSync, rmSync, renameSync, mkdtempSync, openSync, readSync, closeSync, createReadStream } from "fs";
 import { join, resolve, dirname, extname, basename, sep } from "path";
 import { tmpdir } from "os";
 import { readCoaches, addCoach, setConsent, switchCoach, setSamples, addSample as addCoachSample, samples as coachSamples, extractFrames, groupsOf, buildStarts, setVoice, switchStart, setUniform, coachWhy, paperWhy, soundChecked, soundWhy, approveSound, filmSound, SOUND_LINES, SOUND_LANGUAGES, SAMPLES_DIR as COACH_SAMPLES_DIR, VIDEO_EXT as COACH_VIDEO_EXT, STILL_EXT as COACH_STILL_EXT } from "../skills/references/coach-look.mjs";
@@ -45,6 +45,7 @@ import { TARGETING_LIBRARY_DIR, readLibrary as readTargetingLibrary, seedDrafts 
 const targetingLibrary = () => seedTargetingDrafts(TARGETING_LIBRARY_DIR).data;
 const targetingLibraryView = () => { const d = targetingLibrary(); return { entries: d.entries.map((e) => ({ ...e, preset_id: `lib:${e.id}`, summary: summarise(e.spec) })), approved: d.entries.filter((e) => e.approved_on && !e.retired).length, drafts: d.entries.filter((e) => !e.approved_on && !e.retired).length }; };
 import { keptImagesZip } from "../skills/references/ad-images-zip.mjs";
+import { exportBatches, exportPlan, listExports, EXPORTS_DIR as ZIP_EXPORTS_DIR } from "../skills/references/gym-export.mjs";
 import { importExport } from "../skills/references/ads-export.mjs";
 import { readReviews, reviewView, addReview, editReview, findPlace, pullGoogleReviews, placesKey, readWords, addStatement, addTimeline, decideWords, draftCardWords, cardsAvailable, cardCount, durationOf, CARD_KINDS, MAX_CARDS, MIN_STARS, EXCERPT_LIMIT, STATEMENT_LIMIT } from "../skills/references/cards.mjs";
 import { renderCard, loadCards } from "../skills/references/render-cards.mjs";
@@ -108,6 +109,7 @@ const MAX_SAMPLE_BYTES = 600 * 1024 * 1024;
 const READ_SCRIPT = join(REPO_ROOT, "skills", "references", "read-website.mjs");
 const IG_SCRIPT = join(REPO_ROOT, "skills", "references", "read-instagram.mjs");
 const IGV_SCRIPT = join(REPO_ROOT, "skills", "references", "instagram-videos.mjs");
+const EXPORT_SCRIPT = join(REPO_ROOT, "skills", "references", "gym-export.mjs");
 const CREATIVES_SCRIPT = join(REPO_ROOT, "skills", "references", "read-creatives.mjs");
 const WINS_SCRIPT = join(REPO_ROOT, "skills", "references", "what-wins.mjs");
 const NUMBERS_SCRIPT = join(REPO_ROOT, "skills", "references", "portfolio-numbers.mjs");
@@ -249,6 +251,8 @@ const RUNNABLE = {
   "instagram-read": { label: "Read Instagram", argv: ({ gym, handle, posts }) => [IG_SCRIPT, "--brand-dir", brandDir(gym), "--handle", handle, "--posts", String(posts)] },
   "instagram-videos-read": { label: "Read Instagram videos", argv: ({ gym, handle, posts }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--handle", handle, "--posts", String(posts)] },
   "instagram-videos-listen": { label: "Listen to Instagram videos", argv: ({ gym, max }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--listen", "--max", String(max)] },
+  // A gym's ads as a zip (2026-12-18): the chosen batches' kept ads (or every ad), with each batch's ads.csv and copy.txt, written to brands/{gym}/exports/. Free.
+  "gym-export": { label: "Export the ads (zip)", argv: ({ gym, batches, all }) => [EXPORT_SCRIPT, "--brand-dir", brandDir(gym), "--batches", batches.join(","), ...(all ? ["--all-ads"] : [])] },
   "instagram-videos-batch": { label: "Add Instagram videos as a batch", argv: ({ gym, offer, locations, audience }) => [IGV_SCRIPT, "--brand-dir", brandDir(gym), "--add-batch", "--offer", offer, "--locations", locations.join(","), ...(audience ? ["--audience", audience] : [])] },
   // What wins (2026-11-09): the vision model reads each picture in the gym's history once (format, subject, backdrop, pose…); one call per unread picture under the confirmed cap.
   "creatives-read": { label: "Read the creatives", argv: ({ gym, max }) => [CREATIVES_SCRIPT, "--brand-dir", brandDir(gym), "--max", String(max)] },
@@ -2616,6 +2620,25 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    // /api/client/{gym}/export — what can be exported (each batch with ads: kept, excluded, size, ticked to begin with), the exports on file, and whether one is being made.
+    // /api/client/{gym}/exports/{file}.zip — an export on file, sent as it is read from disk (a zip can be gigabytes: never held in memory).
+    const exv = p.match(/^\/api\/client\/([^/]+)\/export$/);
+    if (exv && req.method === "GET") {
+      const gym = exv[1];
+      if (!okSlug(gym) || !existsSync(brandDir(gym))) return json(res, 400, { error: "bad gym" });
+      const busy = [...runs.values()].find((r) => !r.done && r.kind === "gym-export" && r.gym === gym);
+      return json(res, 200, { batches: exportBatches(brandDir(gym)), exports: listExports(brandDir(gym)).map((e) => ({ ...e, url: `/api/client/${gym}/exports/${encodeURIComponent(e.file)}` })), running: busy?.id || null });
+    }
+    const exf = p.match(/^\/api\/client\/([^/]+)\/exports\/([^/]+)$/);
+    if (exf && req.method === "GET") {
+      const gym = exf[1], file = decodeURIComponent(exf[2]);
+      if (!okSlug(gym) || !existsSync(brandDir(gym))) return json(res, 400, { error: "bad gym" });
+      if (!/^[A-Za-z0-9._-]+\.zip$/.test(file) || file.startsWith(".")) return json(res, 400, { error: "bad file" });
+      const abs = join(brandDir(gym), ZIP_EXPORTS_DIR, file);
+      if (!existsSync(abs)) return json(res, 404, { error: "no export of that name" });
+      res.writeHead(200, { "content-type": "application/zip", "content-length": statSync(abs).size, "content-disposition": `attachment; filename="${file}"`, "cache-control": "no-store" });
+      return createReadStream(abs).pipe(res);
+    }
     // /api/client/{gym}/batch/{id}/progress · /review · /picks · /publish
     // /api/client/{gym}/batch/{id}/copy — the campaign's copy: drafts (the model, one call), the owner's own, keep / exclude / edit.
     // /api/client/{gym}/batch/{id}/images.zip — every kept ad's 1:1 and 9:16 by ad set, for building the ads by hand in Ads Manager.
@@ -3294,6 +3317,18 @@ const server = createServer(async (req, res) => {
         if (body.confirm?.plans !== plans) return json(res, 409, { error: "the shoot changed since you looked: look again and confirm what it says now", plans });
         const run = startRun(kind, { gym: body.gym, shoot: body.shoot, again });
         return json(res, 200, { id: run.id, label: run.label });
+      }
+      if (kind === "gym-export") {
+        if (!okSlug(body.gym) || !existsSync(join(brandDir(body.gym), "gym-profile.json"))) return json(res, 400, { error: "an export needs a client with a profile" });
+        if ([...runs.values()].some((r) => !r.done && r.kind === "gym-export" && r.gym === body.gym)) return json(res, 409, { error: "this gym's ads are being exported now: wait for it to end, or stop it" });
+        const ids = Array.isArray(body.batches) ? body.batches.filter((x) => typeof x === "string") : [];
+        if (!ids.length || ids.some((x) => !okSlug(x))) return json(res, 400, { error: "tick at least one batch to export" });
+        if (body.all != null && typeof body.all !== "boolean") return json(res, 400, { error: "all must be true or false" });
+        const plan = exportPlan(brandDir(body.gym), { batches: ids, all: body.all === true });
+        if (plan.unknown.length) return json(res, 400, { error: `no batch with ads by the name: ${plan.unknown.join(", ")}` });
+        if (!plan.ads) return json(res, 400, { error: body.all ? "the ticked batches have no ads" : "the ticked batches have no kept ads: tick “every ad” to export the excluded ones too" });
+        const run = startRun(kind, { gym: body.gym, batches: plan.batches, all: body.all === true });
+        return json(res, 200, { id: run.id, label: run.label, plan });
       }
       if (kind === "music-read") {
         const view = musicView();

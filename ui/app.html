@@ -1765,7 +1765,7 @@ function paintBatch(v){
       </div>
     </div>
   </div>
-  <div class="row" style="margin-top:8px;align-items:center"><h2 style="margin:0;flex:1">Campaigns</h2><button id="avOpen" title="Videos you already have — the gym's own finished videos, or members' testimonials — added as ads as they are. Nothing is generated." onclick="avOpen()">Add finished videos…</button><button id="igbOpen" style="margin-left:6px" title="The gym's own Instagram videos ticked for this offer, added as ads: a long one is cut to the parts that matter, a low-resolution one is left out. Nothing is generated." onclick="igbOpen()">Add Instagram videos…</button></div>
+  <div class="row" style="margin-top:8px;align-items:center"><h2 style="margin:0;flex:1">Campaigns</h2><button id="avOpen" title="Videos you already have — the gym's own finished videos, or members' testimonials — added as ads as they are. Nothing is generated." onclick="avOpen()">Add finished videos…</button><button id="igbOpen" style="margin-left:6px" title="The gym's own Instagram videos ticked for this offer, added as ads: a long one is cut to the parts that matter, a low-resolution one is left out. Nothing is generated." onclick="igbOpen()">Add Instagram videos…</button><button id="exOpen" style="margin-left:6px" title="The gym's ads as a zip: the batches you tick, the kept ads by default, each batch with its list of ads and its copy. Nothing is spent." onclick="exOpen()">Export ads (zip)…</button></div>
   <div id="bList"></div>
   <div id="runbox"></div>
   <div id="bModal"></div>`;
@@ -1881,7 +1881,7 @@ function paintList(){
   box.innerHTML = bs.length ? `<div class="camps">${bs.map(b=>{ const r = b.review; return `<div class="camp">${mgBox(b)}${b.thumb?`<img src="${esc(b.thumb)}" alt="">`:'<div class="noimg"></div>'}<div style="flex:1;min-width:0">
       <div class="t">${esc(b.words.offer)}${b.words.audience?` · ${esc(b.words.audience)}`:''}</div>
       <div class="d">${esc(b.id)} · ${esc(b.words.locations.join(' / '))}${b.ads?` · ${b.ads} ads${b.stories?` · ${b.stories} Stories`:''}`:b.running?'':b.failed?` · <span class="pill warn">${b.failed.stage==='failed'?'stopped on an error':'did not finish'} · ${b.failed.image_calls} call${b.failed.image_calls===1?'':'s'} used</span>`:b.stopped?` · <span class="pill warn">stopped · ${b.stopped.image_calls} call${b.stopped.image_calls===1?'':'s'} used</span>`:' · planned'}${b.image_calls!=null?` · ${b.image_calls} call${b.image_calls===1?'':'s'}`:''}${r?.unreviewed?` · ${r.unreviewed} to review`:''}${b.published?` · <span class="pill ${b.published.status==='live'?'on':''}">on Facebook · ${esc(b.published.status)}${b.published.leads!=null?` · ${b.published.leads} leads${b.published.cost_per_lead!=null?` at ${b.published.cost_per_lead}`:''}`:''}</span>`:''}</div>
-      <div class="row">${b.running?`<button class="sm primary" onclick="openGenerating('${esc(b.id)}')">Generating… →</button>`:b.ads?`<button class="sm primary" onclick="openReview('${esc(b.id)}')">Review</button>${b.imported?`<span class="hint" data-imported="${esc(b.id)}">${b.imported==='merged'?`Merged from ${(b.merged_from||[]).map(esc).join(' + ')}, as they are. Its sources, Stories versions and words are on its Publish Ads screen.`:b.imported==='instagram'?'Instagram videos, added as they are or cut by the agent: nothing to generate or run again.':'Real footage, added as it is: nothing to generate or run again.'}</span>`:''}${b.imported==='merged'?`<button class="sm" data-addads="${esc(b.id)}" onclick="aaOpen('${esc(b.id)}')" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves.">Add ads from another batch…</button>`:''}${b.imported==='merged'&&!b.published?`<button class="sm" data-unmerge="${esc(b.id)}" onclick="mgUndo('${esc(b.id)}')">Undo the merge…</button>`:''}${b.imported&&b.imported!=='merged'?`<button class="sm" data-fwords="${esc(b.id)}" onclick="bFootageWords('${esc(b.id)}')">Change the offer name…</button>`:''}${b.merged_into?`<span class="pill" data-merged-into="${esc(b.id)}" title="Its kept ads are in the merged batch; publish that one.">merged into ${esc(b.merged_into)}</span>`:''}<button class="sm" ${b.imported?'hidden':''} onclick="bWords('${esc(b.id)}')">Change words</button><button class="sm" ${b.imported?'hidden':''} data-grow="${esc(b.id)}" onclick="bGrow('${esc(b.id)}')" title="More photos for this batch. The ads it has keep their looks, numbers and your picks.">Add photos…</button>${b.left||b.videos?`<button class="sm" data-again="${esc(b.id)}" onclick="bRunAgain('${esc(b.id)}')" title="${b.left?`${b.left} not finished last time. `:''}Makes only what is missing; everything already made is reused.">Run again…</button>`:''}`:`${b.stopped||b.failed?`<button class="sm primary" onclick="bRunAgain('${esc(b.id)}')">Run again…</button><button class="sm" onclick="openGenerating('${esc(b.id)}')">Open</button>`:''}<button class="sm" onclick="bDiscard('${esc(b.id)}')">Discard</button>`}</div>
+      <div class="row">${b.running?`<button class="sm primary" onclick="openGenerating('${esc(b.id)}')">Generating… →</button>`:b.ads?`<button class="sm primary" onclick="openReview('${esc(b.id)}')">Review</button>${b.imported?`<span class="hint" data-imported="${esc(b.id)}">${b.imported==='merged'?`Merged from ${(b.merged_from||[]).map(esc).join(' + ')}, as they are. Its sources, Stories versions and words are on its Publish Ads screen.`:b.imported==='instagram'?'Instagram videos, added as they are or cut by the agent: nothing to generate or run again.':'Real footage, added as it is: nothing to generate or run again.'}</span>`:''}${b.imported==='merged'?`<button class="sm" data-addads="${esc(b.id)}" onclick="aaOpen('${esc(b.id)}')" title="The ads of another finished batch join this one, numbered on. Nothing that is here moves.">Add ads from another batch…</button>`:''}${b.imported==='merged'&&!b.published?`<button class="sm" data-unmerge="${esc(b.id)}" onclick="mgUndo('${esc(b.id)}')">Undo the merge…</button>`:''}${b.imported&&b.imported!=='merged'?`<button class="sm" data-fwords="${esc(b.id)}" onclick="bFootageWords('${esc(b.id)}')">Change the offer name…</button>`:''}${b.merged_into?`<span class="pill" data-merged-into="${esc(b.id)}" title="Its kept ads are in the merged batch; publish that one.">merged into ${esc(b.merged_into)}</span>`:''}<button class="sm" ${b.imported?'hidden':''} onclick="bWords('${esc(b.id)}')">Change words</button><button class="sm" ${b.imported?'hidden':''} data-grow="${esc(b.id)}" onclick="bGrow('${esc(b.id)}')" title="More photos for this batch. The ads it has keep their looks, numbers and your picks.">Add photos…</button><button class="sm" data-export="${esc(b.id)}" onclick="exOpen(['${esc(b.id)}'])" title="This batch's ads as a zip">Export…</button>${b.left||b.videos?`<button class="sm" data-again="${esc(b.id)}" onclick="bRunAgain('${esc(b.id)}')" title="${b.left?`${b.left} not finished last time. `:''}Makes only what is missing; everything already made is reused.">Run again…</button>`:''}`:`${b.stopped||b.failed?`<button class="sm primary" onclick="bRunAgain('${esc(b.id)}')">Run again…</button><button class="sm" onclick="openGenerating('${esc(b.id)}')">Open</button>`:''}<button class="sm" onclick="bDiscard('${esc(b.id)}')">Discard</button>`}</div>
     </div></div>`; }).join('')}</div>` : '<div class="hint">No campaigns yet. Fill in the brief above and press Generate.</div>';
 }
 
@@ -2667,13 +2667,13 @@ async function viewExports(v, seq=VIEW_SEQ){
   const bs = (B.setup?.batches||[]).filter(b=>b.ads);
   const canMerge = bs.filter(mgCan).length >= 2; mgBar();
   v.innerHTML = `<div class="row" style="align-items:flex-start"><div style="flex:1"><h1>Publish Ads</h1><p class="sub">Every campaign with ads: its kept ads go to the gym's Facebook ad account as a campaign, one ad set per location callout and one ad per kept ad — every object paused, nothing switched on here.</p></div>
-    <button id="mgOpen" ${canMerge?'':'disabled'} title="${canMerge?'Any batches as one campaign: their kept ads in one batch, published together. A merged batch can take more.':'Merging needs two batches with ads.'}" onclick="mgOpen()">Merge batches…</button></div>
+    <button id="exOpenPb" style="margin-right:6px" title="The gym's ads as a zip, the batches you tick" onclick="exOpen()">Export ads (zip)…</button><button id="mgOpen" ${canMerge?'':'disabled'} title="${canMerge?'Any batches as one campaign: their kept ads in one batch, published together. A merged batch can take more.':'Merging needs two batches with ads.'}" onclick="mgOpen()">Merge batches…</button></div>
   ${bs.length ? bs.map(b=>{ const r=b.review||{}; return `<div class="card" data-batch="${esc(b.id)}"><div class="row" style="gap:14px">
       ${mgBox(b)}${b.thumb?`<img src="${esc(b.thumb)}" alt="" style="width:64px;height:64px;border-radius:8px;object-fit:cover">`:''}
       <div style="flex:1"><b>${esc(b.words.offer)}</b> · ${esc(b.words.locations.join(' / '))}${b.words.audience?` · ${esc(b.words.audience)}`:''}
         <div class="hint">${esc(b.id)} · ${b.ads} ads · ${r.kept||0} kept${r.excluded?`, ${r.excluded} excluded`:''}${r.unreviewed?`, ${r.unreviewed} to review`:''} · ${b.stories} Stories versions</div>
         ${b.imported==='merged'?`<div class="hint" data-merged-from="${esc(b.id)}">Merged from ${(b.merged_from||[]).map(esc).join(' + ')}</div>`:''}${b.merged_into?`<div class="hint" data-merged-into="${esc(b.id)}" style="color:var(--warn)">Its kept ads are in the merged batch <b>${esc(b.merged_into)}</b>: publish that one.</div>`:''}</div>
-      <button class="sm" onclick="openReview('${esc(b.id)}')">Pick ads</button><button class="sm ${b.merged_into?'':'primary'}" onclick="openPublish('${esc(b.id)}')">Open →</button></div></div>`; }).join('') : '<div class="empty">No campaign has ads yet. Create one first.</div>'}`;
+      <button class="sm" data-export="${esc(b.id)}" onclick="exOpen(['${esc(b.id)}'])">Export…</button><button class="sm" onclick="openReview('${esc(b.id)}')">Pick ads</button><button class="sm ${b.merged_into?'':'primary'}" onclick="openPublish('${esc(b.id)}')">Open →</button></div></div>`; }).join('') : '<div class="empty">No campaign has ads yet. Create one first.</div>'}`;
 }
 
 // ── Add finished videos (2026-11-24) ─────────────────────────────────────────
@@ -2713,7 +2713,8 @@ function igbPaint(){
     <div class="row" style="gap:8px;flex-wrap:wrap"><label style="flex:2;min-width:220px">The offer<input id="igbOffer" value="${esc(IGB.offer)}" onchange="IGB.offer=this.value.trim();igbLoad()"></label>
       <label style="flex:1;min-width:140px">Audience<input id="igbAud" value="${esc(IGB.audience)}" onchange="IGB.audience=this.value.trim();igbLoad()"></label>
       <label style="flex:1;min-width:160px">Areas (comma between)<input id="igbAreas" value="${esc(IGB.areas.join(', '))}" onchange="IGB.areas=this.value.split(',').map(x=>x.trim()).filter(Boolean);igbPaint()"></label></div>
-    ${P?`<p style="margin:10px 0 4px"><b>${P.add.length} video${P.add.length===1?'':'s'} ticked for this offer</b>${P.cut.length?` · <span data-igb-cut>${P.cut.length} cut by the agent to the parts that matter (one small text call each, about US$${Math.max(0.01, P.usd).toFixed(2)})</span>`:''} · ${P.add.length*Math.max(1,IGB.areas.length)} ad${P.add.length*Math.max(1,IGB.areas.length)===1?'':'s'}</p>
+    ${P?`<p style="margin:10px 0 4px"><b>${P.add.length} video${P.add.length===1?'':'s'} ticked for this offer</b>${P.cut.length?` · <span data-igb-cut>${P.cut.length} cut by the agent to the parts that matter</span>`:''} · ${P.add.length*Math.max(1,IGB.areas.length)} ad${P.add.length*Math.max(1,IGB.areas.length)===1?'':'s'}</p>
+      <p class="hint" data-igb-finish>Each is finished as an advert: the area on a tag clear of faces, an opening title in the speaker's own words, a year on a card redrawn without it, 1080 wide, and an end card with the offer and the link. Small model calls, about US$${Math.max(0.01, P.usd).toFixed(2)} in all.</p>
       <div class="row" style="gap:6px;flex-wrap:wrap" data-igb-add>${P.add.map(id=>tile(id, P.cut.includes(id)?'cut':(byId[id]?.cut?'cut before':''))).join('')}</div>
       ${P.left.length?`<p class="hint" style="margin-top:8px" data-igb-left><b>Left out:</b> ${P.left.map(l=>`${esc(l.id)} — ${esc(l.why)}`).join(' · ')}</p>`:''}`:''}
     <p class="hint">Which videos go in is chosen on <a href="#/${esc(STATE.sel)}/instagram" onclick="closeModal()">Profile → From Instagram → Videos</a>. A video with a flag (a year, a season word…) is published only when you press Keep on it on Pick Ads.</p>
@@ -2726,6 +2727,52 @@ function igbRun(){
   run({ kind:'instagram-videos-batch', gym:STATE.sel, words:{ offer:IGB.offer, audience:IGB.audience, locations:IGB.areas }, confirm:{ add:P.add.length, cut:P.cut.length } }, async()=>{
     const id = (STATE.run?.lines||[]).map(l=>String(l.line||'').match(/^BATCH (\S+)/)?.[1]).find(Boolean);
     if (id && STATE.run?.code === 0) openReview(id); else render();
+  });
+}
+// ── Export ads as a zip (2026-12-18) ───────────────────────────────────────────────────────────────────────────
+// Every batch with ads is listed, the ones with kept ads ticked (a batch merged into another is left unticked: its ads
+// are exported with that one). Kept ads only unless "every ad" is ticked. The zip is written on the panel's Mac, in
+// parts under 2 GB, and offered here for download. Nothing is spent.
+const EX = { data: null, on: new Set(), all: false, error: '', fresh: [] };
+const exSize = (n) => n >= 1073741824 ? `${(n/1073741824).toFixed(2)} GB` : `${Math.max(1, Math.round(n/1048576))} MB`;
+async function exOpen(only=null){
+  Object.assign(EX, { data: null, error: '', all: false, fresh: [] });
+  $('#gModal').innerHTML = `<div class="modal"><div class="card" id="exCard" style="max-width:760px;width:94vw"><h3>Export ads (zip)</h3><p class="hint">Loading…</p></div></div>`;
+  try { EX.data = await api(`/api/client/${STATE.sel}/export`); } catch(e){ EX.error = e.message; EX.data = { batches: [], exports: [] }; }
+  EX.on = new Set(only ? only : EX.data.batches.filter(b=>b.ticked).map(b=>b.id));
+  exPaint();
+}
+function exPaint(){
+  const box = $('#exCard'); if (!box || !EX.data) return;
+  const D = EX.data, chosen = D.batches.filter(b=>EX.on.has(b.id));
+  const ads = chosen.reduce((n,b)=>n+(EX.all?b.ads:b.kept),0), bytes = chosen.reduce((n,b)=>n+(EX.all?b.bytes_all:b.bytes),0), parts = Math.max(1, Math.ceil(bytes/(1900*1048576)));
+  const busy = !!D.running || !!(STATE.run && !STATE.run.done);
+  const why = !D.batches.length ? 'This gym has no batch with ads yet.' : !chosen.length ? 'Tick at least one batch.' : !ads ? 'The ticked batches have no kept ads: tick “every ad” to export the excluded ones too.' : busy ? (D.running ? 'An export of this gym is being made now.' : 'A run is going: wait for it to end.') : '';
+  const fresh = new Set(EX.fresh);
+  box.innerHTML = `<h3>Export ads (zip)</h3>
+    ${EX.error?`<div class="msg warn">${esc(EX.error)}</div>`:''}
+    <p class="hint">Each ticked batch becomes a folder: one folder per ad set with every ad's feed image and its 9:16 (a video as it is), the batch's <b>ads.csv</b> (every ad, kept or not, on Facebook or not, its results) and <b>copy.txt</b> (the kept copies and headlines as they read on the ad). Nothing is sent anywhere and nothing is spent.</p>
+    <div style="max-height:46vh;overflow:auto;border-top:1px solid var(--line)" id="exList">${D.batches.map(b=>`<label class="row" data-ex="${esc(b.id)}" style="gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line);font-weight:400">
+      <input type="checkbox" style="width:auto;margin-top:3px" ${EX.on.has(b.id)?'checked':''} onchange="this.checked?EX.on.add('${esc(b.id)}'):EX.on.delete('${esc(b.id)}');exPaint()">
+      <div style="flex:1;min-width:0"><b>${esc(b.offer||b.id)}</b>${b.locations?.length?` · ${esc(b.locations.join(' / '))}`:''}${b.audience?` · ${esc(b.audience)}`:''}
+        <div class="hint">${esc(b.id)} · ${b.kept} kept${b.excluded?`, ${b.excluded} not kept`:''}${b.on_facebook?` · ${b.on_facebook} on Facebook`:''} · ${exSize(EX.all?b.bytes_all:b.bytes)}</div>
+        ${b.merged_into?`<div class="hint" data-ex-merged>Its ads are in the merged batch ${esc(b.merged_into)}, exported with that one.</div>`:''}</div></label>`).join('') || '<p class="hint">No batch with ads yet.</p>'}</div>
+    <label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="exAll" style="width:auto" ${EX.all?'checked':''} onchange="EX.all=this.checked;exPaint()">Every ad, the ones not kept too (they go in each batch's <code>_excluded</code> folder)</label>
+    <p style="margin:10px 0 4px" id="exSum"><b>${ads} ad${ads===1?'':'s'}</b> from ${chosen.length} batch${chosen.length===1?'':'es'} · about ${exSize(bytes)}${parts>1?` · in ${parts} zips of under 2 GB, each opens by itself`:''}</p>
+    ${D.exports?.length?`<div style="margin-top:10px"><label>Exports on file</label><div id="exFiles">${D.exports.slice(0,8).map(e=>`<div class="row" style="gap:8px;padding:3px 0" data-ex-file="${esc(e.file)}"><a href="${esc(e.url)}" download>${esc(e.file)}</a><span class="hint">${exSize(e.bytes)} · ${esc(new Date(e.made).toLocaleString())}</span>${fresh.has(e.file)?'<span class="pill ok">just made</span>':''}</div>`).join('')}</div></div>`:''}
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><span class="hint" id="exWhy">${esc(why)}</span><button onclick="closeModal()">Close</button><button class="primary" id="exGo" ${why?'disabled':''} onclick="exRun()">Export ${ads} ad${ads===1?'':'s'}</button></div>`;
+}
+function exRun(){
+  const ids = EX.data.batches.filter(b=>EX.on.has(b.id)).map(b=>b.id);
+  if (!ids.length) return;
+  if (STATE.run && !STATE.run.done) return toast('A run is going: wait for it to end.');
+  const all = EX.all, keep = new Set(ids);
+  closeModal();
+  run({ kind:'gym-export', gym:STATE.sel, batches:ids, all }, async(code)=>{
+    const files = (STATE.run?.lines||[]).map(l=>String(l.line||'').match(/^EXPORT (\S+)/)?.[1]).filter(Boolean);
+    if (code !== 0 || !files.length) return;
+    await exOpen([...keep]); EX.all = all; EX.fresh = files; exPaint();
+    toast(files.length===1 ? 'The export is ready: download it below.' : `The export is ready in ${files.length} zips: download each below.`);
   });
 }
 async function avOpen(){
