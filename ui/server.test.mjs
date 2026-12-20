@@ -5735,7 +5735,7 @@ test("U85 merging with complete freedom (2026-12-02): any batches are ticked —
   } finally { clean(); }
 });
 
-test("U86 Instagram videos on From Instagram (2026-12-18): the gym's videos sorted for the offer the owner types, his one click each way, a used-before video unticked and said, the flags with their seconds, his file for a post with no download, and listening with no confirmation (his word)", async () => {
+test("U86 Instagram videos on Generate Creatives → Add Instagram videos (2026-12-18; a screen of its own since 2026-12-19): the gym's videos sorted for the offer the owner types, his one click each way, a used-before video unticked and said, the flags with their seconds, his file for a post with no download, and listening with no confirmation (his word)", async () => {
   const g = join(brands, GYM), dir = join(g, "instagram-videos"), tmp = mkdtempSync(join(tmpdir(), "u86-"));
   const clip = (file, seconds = 4) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=720x1280:rate=10:duration=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=300:duration=${seconds}`, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file]);
   const used = join(g, "outputs", "u86-other-offer");
@@ -5773,11 +5773,30 @@ test("U86 Instagram videos on From Instagram (2026-12-18): the gym's videos sort
     const { cdp, sessionId } = browser;
     const ev = async (expression) => { const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId); if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || "page error"); return result.value; };
     const until = async (ready) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(ready), `never: ${ready}`); };
-    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u86${Math.random()}#/${GYM}/instagram` }, sessionId); await loaded;
+    // the Profile page is photos only now, and says where the videos went
+    const l0 = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u86p${Math.random()}#/${GYM}/instagram` }, sessionId); await l0;
+    await until("!!document.querySelector('[data-igv-moved]')");
+    assert.equal(await ev("!!document.querySelector('#igvCard')"), false, "no Videos card on the Profile page");
+    const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u86${Math.random()}#/${GYM}/igvideos` }, sessionId); await loaded;
     await until("document.querySelectorAll('#igvCard [data-igv]').length === 5");
-    assert.match(await ev("document.querySelector('#igvCard').textContent"), /Listen and look at 1 video \(about US\$0\.01\)/);
-    await ev(`(() => { document.querySelector('#igvOffer').value = ${JSON.stringify(offer)}; igvSort(); })(); true`);
-    await until(`IGV.data.offer === ${JSON.stringify(offer)} && /used for U86/.test(document.querySelector('#igvCard').textContent)`);
+    assert.equal(await ev("document.querySelector('#rail .tab.sel')?.textContent.includes('Generate Creatives')"), true, "the screen is part of Generate Creatives");
+    assert.match(await ev("document.querySelector('#igvScreen [data-igv-latest]').textContent"), /Listen and look at 1 video \(about US\$0\.01\)/);
+    // the test panel has no Meta link: nothing is read by itself, and that is said
+    assert.equal(await ev("document.querySelector('[data-igv-auto]')?.dataset.igvAuto"), "no_meta");
+    assert.equal(await ev("STATE.run"), null, "no read was started");
+    await ev(`(() => { document.querySelector('#igbOffer').value = ${JSON.stringify(offer)}; igbWords(); })(); true`);
+    await until(`IGV.data.offer === ${JSON.stringify(offer)} && /Names this offer/.test(document.querySelector('#igvCard').textContent)`);
+    assert.match(await ev("document.querySelector('#stpDo')?.textContent || ''"), /of 4/, "the step indicator walks the four parts of this screen");
+    // read by itself when opened: only with the link, a handle, nothing going, the last read an hour old or more, and once an hour from this page
+    assert.deepEqual(await ev(`(() => { const now = Date.parse('2026-12-19T10:00:00Z'), d = { meta_ready: true, ffmpeg: true, handle: 'u86gym' };
+      const saved = STATE.run; STATE.run = null; const calls = []; const real = window.run; window.run = (p) => { calls.push(p); STATE.run = { id: 'instagram-videos-read-x', done: false, lines: [] }; };
+      IGV.auto = {};
+      const out = [igvAutoWhy({ ...d, read_at: '2026-12-19T09:30:00Z' }, now), igvAutoWhy({ ...d, meta_ready: false }, now), igvAutoWhy({ ...d, handle: '' }, now), igvAutoWhy({ ...d, reading: 'r1' }, now), igvAutoWhy({ ...d, read_at: '2026-12-19T08:00:00Z' }, now), igvAutoWhy({ ...d, read_at: null }, now)];
+      const keep = IGV.data; IGV.data = { ...IGV.data, ...d, read_at: '2026-12-01T00:00:00Z', reading: null, listening: null, adding: null };
+      igvMaybeRead(); STATE.run = { ...STATE.run, done: true }; igvMaybeRead();
+      out.push(calls.length, calls[0]?.kind, calls[0]?.handle, igvAutoWhy(IGV.data));
+      window.run = real; IGV.data = keep; STATE.run = saved; IGV.auto = {}; igvRepaint(); return out; })()`),
+      ["fresh", "no_meta", "no_handle", "running", null, null, 1, "instagram-videos-read", "u86gym", "tried"]);
     assert.equal(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86a\"]').dataset.in"), "1");
     assert.match(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86a\"]').textContent"), /a year: 2025 · on screen 0:00 \(a past year\)/);
     assert.match(await ev("document.querySelector('#igvCard [data-igv=\"ig-U86c\"]').textContent"), /names another offer: 40天川字肌計畫/);
@@ -5794,7 +5813,7 @@ test("U86 Instagram videos on From Instagram (2026-12-18): the gym's videos sort
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(used, { recursive: true, force: true }); rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("U87 Instagram videos as a batch (Stage B, 2026-12-18): the offer's ticked videos with the plan said, low resolution left out, a run only on what was confirmed, the batch on Pick Ads, and the dialog on Generate Creatives", async () => {
+test("U87 Instagram videos as a batch (Stage B, 2026-12-18): the offer's ticked videos with the plan said, low resolution left out, a run only on what was confirmed, the batch on Pick Ads, and the screen opened from Generate Creatives with the form's words", async () => {
   const g = join(brands, GYM), dir = join(g, "instagram-videos");
   const clip = (file, w = 720, h = 1280, seconds = 5) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=${w}x${h}:rate=10:duration=${seconds}`, "-f", "lavfi", "-i", `sine=frequency=300:duration=${seconds}`, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file]);
   const offer = "U87精實計畫", made = [];
@@ -5829,17 +5848,17 @@ test("U87 Instagram videos as a batch (Stage B, 2026-12-18): the offer's ticked 
     const until = async (ready) => { const t0 = Date.now(); while (Date.now() - t0 < 20000 && !(await ev(ready))) await new Promise((x) => setTimeout(x, 120)); assert.ok(await ev(ready), `never: ${ready}`); };
     const loaded = cdp.once("Page.loadEventFired", sessionId); await cdp.send("Page.navigate", { url: `${panel.url}/?u87${Math.random()}#/${GYM}/batch` }, sessionId); await loaded;
     await until("!!document.querySelector('#igbOpen') && typeof B !== 'undefined' && !!B.draft");
-    await ev(`(() => { B.draft.offer = ${JSON.stringify(offer)}; B.draft.locations = ['U87區']; igbOpen(); })(); true`);
-    await until("!!document.querySelector('#igbGo') && /U87/.test(document.querySelector('#igbOffer')?.value || '') && !!IGB.data?.plan");
+    await ev(`(() => { B.draft.offer = ${JSON.stringify(offer)}; B.draft.locations = ['U87區']; document.querySelector('#igbOpen').click(); })(); true`);
+    await until("location.hash.endsWith('/igvideos') && !!document.querySelector('#igbGo') && /U87/.test(document.querySelector('#igbOffer')?.value || '') && !!IGV.data?.plan");
+    assert.equal(await ev("document.querySelector('#igbAreas').value"), "U87區", "the areas come from the Generate Creatives form");
     // ig-U87a is in the batch just made for this offer, so it is left out and said; nothing to add
     assert.equal(await ev("document.querySelector('#igbGo').disabled"), true);
     assert.match(await ev("document.querySelector('#igbWhy').textContent"), /No video is ticked/);
     await call(`/api/client/${GYM}/instagram/videos/choose`, { method: "POST", body: { offer, id: "ig-U87a", choice: "in" } });
-    await ev("igbLoad(); true");
+    await ev("igbWords(); true");
     await until("document.querySelector('#igbGo') && !document.querySelector('#igbGo').disabled");
     assert.match(await ev("document.querySelector('#igbGo').textContent"), /Add 1 video as a batch/);
-    assert.match(await ev("document.querySelector('#igbCard').textContent"), /1 video ticked for this offer · 1 ad/);
-    await ev("closeModal(); true");
+    assert.match(await ev("document.querySelector('[data-igv-foot]').textContent"), /1 video ticked for this offer · 1 ad/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     for (const id of made.filter(Boolean)) { rmSync(join(g, "outputs", id), { recursive: true, force: true }); rmSync(join(g, "batches", id), { recursive: true, force: true }); }

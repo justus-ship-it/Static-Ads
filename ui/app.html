@@ -514,8 +514,8 @@ const NAV = [
   ['sec','Profile'], ['overview','Overview','◎'], ['import','Import from Meta','⇣'], ['metafacts','From the ad account','◆'], ['website','From the website','⌕'], ['instagram','From Instagram','◉'], ['identity','Identity & locations','●'], ['brand','Brand & photography','●'], ['offer','Offer wording','●'], ['defaults','Ad defaults','●'], ['targeting','Targeting & budget','●'], ['meta','Meta link','●'],
   ['sec','System'], ['setup','Setup','⚙'],
 ];
-const CYCLE_TABS = ['survey','results','scenes','batch','generating','review','exports','publish'];
-const TITLES = { portfolio:'All gyms', survey:'Survey Ad Library', batch:'Generate Creatives', generating:'Generate Creatives', review:'Pick Ads', exports:'Publish Ads', publish:'Publish Ads', results:'Review Data', copy:'Copy', cards:'Cards', leadforms:'Lead forms', import:'Import from Meta', scenes:'Draft Scenes', photos:'Photos & brand assets', references:'Reference images', overview:'Overview', metafacts:'From the ad account', website:'From the website', instagram:'From Instagram', identity:'Identity & locations', brand:'Brand & photography', offer:'Offer wording', defaults:'Ad defaults', targeting:'Targeting & budget', meta:'Meta link', setup:'Setup' };
+const CYCLE_TABS = ['survey','results','scenes','batch','generating','igvideos','review','exports','publish'];
+const TITLES = { portfolio:'All gyms', survey:'Survey Ad Library', batch:'Generate Creatives', generating:'Generate Creatives', igvideos:'Generate Creatives', review:'Pick Ads', exports:'Publish Ads', publish:'Publish Ads', results:'Review Data', copy:'Copy', cards:'Cards', leadforms:'Lead forms', import:'Import from Meta', scenes:'Draft Scenes', photos:'Photos & brand assets', references:'Reference images', overview:'Overview', metafacts:'From the ad account', website:'From the website', instagram:'From Instagram', identity:'Identity & locations', brand:'Brand & photography', offer:'Offer wording', defaults:'Ad defaults', targeting:'Targeting & budget', meta:'Meta link', setup:'Setup' };
 let VIEW_SEQ = 0;
 
 // ── Routes ───────────────────────────────────────────────────────────────────
@@ -544,7 +544,7 @@ async function applyHash(){
     else { const cur = STATE.clients.find(c=>c.gym===STATE.sel); toast(`No gym called "${r.gym}" here — showing ${cur?.display_name || STATE.sel || 'the first gym'}`, 'warn'); setHash(true); }
   }
   // An address by a step's name opens that step ("create" had only ever worked because an unknown screen fell back to Create).
-  const named = { create:'batch', generate:'batch', pick:'review', data:'results' }[r.tab] || r.tab;
+  const named = { create:'batch', generate:'batch', pick:'review', data:'results', instagram_videos:'igvideos' }[r.tab] || r.tab;
   const tab = TITLES[named] ? named : 'results', batch = ['review','generating','publish'].includes(tab) ? r.batch : null;
   // Another gym in the address on the same screen is a new screen: without this the page kept showing the first gym's
   // form (its locations, its photos, its look) while every save and check went to the second (found 2026-11-10).
@@ -563,7 +563,7 @@ function paintCrumb(extra){
   const client = STATE.clients.find(c=>c.gym===STATE.sel);
   const tab = TITLES[STATE.tab] || '';
   if (STATE.tab==='portfolio'){ $('#crumb').innerHTML = '<b>All gyms</b>'; return; }
-  const up = STATE.batch ? `<a href="#" onclick="go('${STATE.tab==='generating'?'batch':STATE.tab==='publish'?'exports':STATE.tab}');return false" style="color:inherit">${esc(tab)}</a>` : esc(tab);
+  const up = STATE.batch || STATE.tab==='igvideos' ? `<a href="#" onclick="go('${['generating','igvideos'].includes(STATE.tab)?'batch':STATE.tab==='publish'?'exports':STATE.tab}');return false" style="color:inherit">${esc(tab)}</a>` : esc(tab);
   $('#crumb').innerHTML = `<b>${esc(client?.display_name||'')}</b><span class="sep">›</span>${up}${extra?`<span class="sep">›</span><span>${esc(extra)}</span>`:''}`;
 }
 
@@ -607,7 +607,7 @@ async function loadOffer(slug){
 function paintRail(){
   const bad = STATE.status.checks.filter(c=>!c.ok && !c.optional).length, cc = CY.gym===STATE.sel && CY.data ? CY.data.counts : {};
   const counts = { scenes: cc.scenes || null, review: cc.pick || null, exports: cc.publish || null, overview: STATE.view?.completeness?.to_do || null };
-  const railTab = STATE.tab==='generating' ? 'batch' : STATE.tab==='publish' ? 'exports' : STATE.tab;
+  const railTab = ['generating','igvideos'].includes(STATE.tab) ? 'batch' : STATE.tab==='publish' ? 'exports' : STATE.tab;
   $('#rail').innerHTML = NAV.map(([k,l,ic])=> k==='sec' ? `<div class="sec">${l}</div>`
     : `<button class="tab ${railTab===k?'sel':''}" onclick="go('${k}')"><span class="ic ${/^\d$/.test(ic)?'num':''}">${ic}</span>${l}${counts[k]!=null?`<span class="badge">${counts[k]}</span>`:''}</button>`).join('')
     + `<div class="foot">${bad ? `<span style="color:var(--err)">${bad} setup item${bad===1?'':'s'} blocking</span>` : `<span style="color:var(--ok)">setup complete</span>`}<br>Node ${esc(STATE.status.node)}</div>`;
@@ -638,7 +638,7 @@ function paintCycle(){
   if (!STATE.sel || !CYCLE_TABS.includes(STATE.tab) || (STATE.tab==='review' && STATE.batch)){ box.innerHTML = ''; return; }
   const D = CY.gym===STATE.sel ? CY.data : null;
   if (!D){ box.innerHTML = CY.gym===STATE.sel && CY.error ? `<div class="cyc"><div class="hint" style="margin:0">Where this gym stands could not be read: ${esc(CY.error)}</div></div>` : ''; return; }
-  const here = STATE.tab==='generating' ? 'batch' : STATE.tab==='publish' ? 'exports' : STATE.tab;
+  const here = ['generating','igvideos'].includes(STATE.tab) ? 'batch' : STATE.tab==='publish' ? 'exports' : STATE.tab;
   box.innerHTML = `<div class="cyc" id="cyc"><div class="cycsteps">${D.steps.map(s=>`<button class="cycstep st-${s.state} ${s.tab===here?'here':''}" onclick="go('${s.tab}')" title="${esc(s.name)}"><span class="hd"><span class="n">${s.n}</span>${esc(s.name)}</span><span class="tx">${esc(s.text)}</span></button>`).join('')}</div>
     </div>`;
 }
@@ -789,6 +789,7 @@ function render(){
   if (STATE.tab==='batch') return viewBatch(v, seq);
   if (STATE.tab==='review') return STATE.batch ? viewReview(v, seq) : viewReviewList(v, seq);
   if (STATE.tab==='generating') return viewGenerating(v, seq);
+  if (STATE.tab==='igvideos') return viewIgVideos(v, seq);
   if (STATE.tab==='exports') return viewExports(v, seq);
   if (STATE.tab==='publish') return STATE.batch ? viewPublish(v, seq) : viewExports(v, seq);
   if (STATE.tab==='survey') return viewSurvey(v, seq);
@@ -2687,46 +2688,97 @@ const avKindName = { real: 'The gym’s own videos', testimonial: 'Member testim
 const avUsable = (v) => !(v.problems?.[AV.kind]||[]).length;
 const avPicked = () => (AV.data?.videos||[]).filter(v => avUsable(v) && !AV.off.has(v.id));
 const avAreas = () => [...new Set([...(AV.areas||[]), ...(AV.area.trim() ? [AV.area.trim().toUpperCase()] : [])])];
-// ── Add Instagram videos (Stage B, 2026-12-18): the offer's ticked videos as one batch ─────────────────────────────
-const IGB = { data: null, offer: '', audience: '', areas: [], error: '' };
+// ── Add Instagram videos (Stage B 2026-12-18; a screen of its own under Generate Creatives since 2026-12-19) ──────────
+// The owner: "it should be under generate creatives … it should be able to read the latest videos every time i want to
+// create a new batch of ads". The screen reads the gym's Instagram by itself when the last read is an hour old or more
+// (free, Meta read-only; only new posts are downloaded and the new ones are listened to, his standing yes), then sorts
+// the videos for the offer typed, and adds the ticked ones as a batch. Nothing on file moves: readings, cuts and his
+// Use it / Leave out choices stay in the gym's instagram-videos folder.
+const IGB = { gym: null, offer: '', audience: '', areas: [], handle: '' };
+const IGV_AUTO_MS = 60 * 60 * 1000;
 const closeModal = () => { $('#gModal').innerHTML = ''; };
-async function igbOpen(){
-  Object.assign(IGB, { data: null, error: '', offer: (B.draft?.offer||'').trim(), audience: (B.draft?.audience||'').trim(), areas: (B.draft?.locations||[]).map(x=>String(x||'').trim()).filter(Boolean) });
-  $('#gModal').innerHTML = `<div class="modal"><div class="card" id="igbCard" style="max-width:760px;width:94vw"><h3>Add Instagram videos</h3><p class="hint">Loading…</p></div></div>`;
-  await igbLoad();
+/** The batch's words: from the Generate Creatives form when it is this gym's, else the gym's Ad defaults. */
+function igbInit(){
+  const form = B.gym === STATE.sel ? B.draft : null;
+  Object.assign(IGB, { gym: STATE.sel, offer: (form?.offer||'').trim(), audience: (form?.audience||'').trim(), handle: '',
+    areas: (form?.locations || STATE.profile?.creative_defaults?.locations || []).map(x=>String(x||'').trim()).filter(Boolean) });
+  IGV.offer = IGB.offer || null; IGV.audience = IGB.audience; IGV.gym = IGB.offer ? STATE.sel : null; IGV.note = '';
 }
-async function igbLoad(){
-  try { IGB.data = IGB.offer ? await api(`/api/client/${STATE.sel}/instagram/videos?offer=${encodeURIComponent(IGB.offer)}&audience=${encodeURIComponent(IGB.audience)}`) : await api(`/api/client/${STATE.sel}/instagram/videos`); IGB.error = ''; }
-  catch(e){ IGB.error = e.message; }
-  igbPaint();
+function igbOpen(){ igbInit(); go('igvideos'); }
+/** Read again by itself? Only with the Meta link and ffmpeg, a handle, no run going, the last read an hour old or more, and not already started from this page within the hour. */
+function igvAutoWhy(d, now = Date.now()){
+  if (!d) return 'loading';
+  if (!d.meta_ready) return 'no_meta';
+  if (!d.ffmpeg) return 'no_ffmpeg';
+  if (!(IGB.handle || d.handle)) return 'no_handle';
+  if (d.reading || d.listening || d.adding) return 'running';
+  if (STATE.run && !STATE.run.done) return 'other_run';
+  if (d.read_at && now - Date.parse(d.read_at) < IGV_AUTO_MS) return 'fresh';
+  if ((IGV.auto?.[STATE.sel] || 0) > now - IGV_AUTO_MS) return 'tried';
+  return null;
 }
-function igbPaint(){
-  const box = $('#igbCard'); if (!box) return;
-  const D = IGB.data, P = D?.plan, byId = Object.fromEntries((D?.videos||[]).map(v=>[v.id,v]));
-  const none = !D?.videos?.length;
-  const tile = (id, note='') => { const v = byId[id]||{}; return `<div style="width:92px" title="${esc(v.read?.shows||id)}"><img src="${esc(v.thumb||'')}" style="width:92px;height:120px;object-fit:cover;border-radius:6px;background:#eee" alt=""><div class="hint" style="font-size:11px">${v.seconds!=null?`${Math.round(v.seconds)} s`:''}${note?` · ${esc(note)}`:''}</div></div>`; };
+function igvMaybeRead(){ if (igvAutoWhy(IGV.data) === null) igvRead(true); }
+async function viewIgVideos(v, seq=VIEW_SEQ){
+  paintCrumb('Add Instagram videos');
+  v.innerHTML = '<h1>Add Instagram videos</h1><p class="sub">Loading…</p>';
+  if (IGB.gym !== STATE.sel) igbInit();
+  try { await igvLoad(); } catch(e){ if (seq===VIEW_SEQ) v.innerHTML = `<h1>Add Instagram videos</h1><div class="empty">${esc(e.message)}</div>`; return; }
+  if (seq !== VIEW_SEQ) return;
+  if (!IGB.offer && IGV.offer) IGB.offer = IGV.offer;
+  if (!IGB.audience && IGV.audience) IGB.audience = IGV.audience;
+  v.innerHTML = `<h1>Add Instagram videos</h1><p class="sub">The gym's own Reels and video posts, read again each time you open this screen, sorted for the offer you type, and added as ads. Nothing is generated: a long video is cut by the agent to the parts that matter, a low-resolution one is left out. <a href="#" onclick="go('batch');return false">← Generate Creatives</a></p><div id="igvScreen"></div>`;
+  igvRepaint();
+  igvMaybeRead();
+}
+function igvLatest(){
+  const d = IGV.data, vids = d.videos||[], waiting = vids.filter(v=>v.no_file).length;
+  const going = d.reading || d.listening || (STATE.run && !STATE.run.done && /^instagram-videos-(read|listen)/.test(STATE.run.id||''));
+  const other = STATE.run && !STATE.run.done && !going;
+  const why = igvAutoWhy(d);
+  const note = going ? 'Reading the latest posts now: new videos are downloaded and listened to as they come in. Stop ends it; what is read is kept.'
+    : why==='no_meta' ? 'Instagram is read through the Meta link, which is not set up for this panel. The videos on file are shown.'
+    : why==='no_ffmpeg' ? 'Needs ffmpeg on this Mac: run brew install ffmpeg once in Terminal.'
+    : why==='no_handle' ? "No Instagram handle on file for this gym: type it here, then Read again now."
+    : other ? 'Another run is going: the latest posts are read when you press Read again now after it ends.'
+    : why==='fresh' ? 'Read less than an hour ago, so not read again by itself.' : '';
+  return `<div class="card" data-igv-latest><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">The latest posts</h3><div class="spacer"></div>
+      ${why==='no_handle'?`<span style="font-weight:600">@</span><input id="igvHandle" value="${esc(IGB.handle)}" placeholder="the gym's handle" style="width:200px" oninput="IGB.handle=this.value.trim().replace(/^@/,'')">`:''}
+      <button id="igvReadNow" ${going||other||!d.meta_ready||!d.ffmpeg?'disabled':''} onclick="igvRead()">Read again now</button>
+      ${d.unread&&!going?`<button class="primary" ${other?'disabled':''} onclick="igvListen()">Listen and look at ${Math.min(d.unread,d.max_listen)} video${d.unread===1?'':'s'} (about US$${Math.max(0.01,Math.min(d.unread,d.max_listen)*d.usd_per_video).toFixed(2)})</button>`:''}</div>
+    <p class="hint" style="margin:8px 0 0" data-igv-read>${d.read_at?`Last read ${esc(new Date(d.read_at).toLocaleString())}: @${esc(d.handle)}, ${d.posts_read ?? '?'} posts. ${vids.length} video${vids.length===1?'':'s'}${waiting?`, <b>${waiting} waiting for their file</b>`:''}${d.unread?`, ${d.unread} not listened to yet`:''}.`:"This gym's Instagram videos have not been read yet."}
+      Read through Meta, read-only and free; each new video is listened to and looked at by the agent (two small calls, about US$${d.usd_per_video.toFixed(2)} a video). A post with licensed music has no download: choose the gym's file for it.</p>
+    ${note?`<p class="hint" style="margin:6px 0 0" data-igv-auto="${esc(why||'going')}"><b>${esc(note)}</b></p>`:''}
+    <div id="runbox"></div></div>`;
+}
+function igvScreen(){
+  const d = IGV.data; if (!d) return '';
+  const P = d.plan, byId = Object.fromEntries((d.videos||[]).map(v=>[v.id,v]));
   const areasOk = IGB.areas.length > 0, can = !!(P && P.add.length && areasOk && IGB.offer);
-  const why = !IGB.offer ? 'Type the offer the videos are for.' : !areasOk ? 'Name the area (one ad set each): the area around the gym, never the whole country.' : !P?.add.length ? 'No video is ticked for this offer yet: sort them on From Instagram.' : '';
-  box.innerHTML = `<h3>Add Instagram videos</h3>
-    ${IGB.error?`<div class="msg warn">${esc(IGB.error)}</div>`:''}
-    ${none?`<p class="hint">This gym's Instagram videos have not been read yet. Read them on Profile → From Instagram → Videos.</p>`:''}
-    <div class="row" style="gap:8px;flex-wrap:wrap"><label style="flex:2;min-width:220px">The offer<input id="igbOffer" value="${esc(IGB.offer)}" onchange="IGB.offer=this.value.trim();igbLoad()"></label>
-      <label style="flex:1;min-width:140px">Audience<input id="igbAud" value="${esc(IGB.audience)}" onchange="IGB.audience=this.value.trim();igbLoad()"></label>
-      <label style="flex:1;min-width:160px">Areas (comma between)<input id="igbAreas" value="${esc(IGB.areas.join(', '))}" onchange="IGB.areas=this.value.split(',').map(x=>x.trim()).filter(Boolean);igbPaint()"></label></div>
-    ${P?`<p style="margin:10px 0 4px"><b>${P.add.length} video${P.add.length===1?'':'s'} ticked for this offer</b>${P.cut.length?` · <span data-igb-cut>${P.cut.length} cut by the agent to the parts that matter</span>`:''} · ${P.add.length*Math.max(1,IGB.areas.length)} ad${P.add.length*Math.max(1,IGB.areas.length)===1?'':'s'}</p>
-      <p class="hint" data-igb-finish>Each is finished as an advert: the area on a tag clear of faces, an opening title in the speaker's own words, a year on a card redrawn without it, 1080 wide, and an end card with the offer and the link. Small model calls, about US$${Math.max(0.01, P.usd).toFixed(2)} in all.</p>
-      <div class="row" style="gap:6px;flex-wrap:wrap" data-igb-add>${P.add.map(id=>tile(id, P.cut.includes(id)?'cut':(byId[id]?.cut?'cut before':''))).join('')}</div>
-      ${P.left.length?`<p class="hint" style="margin-top:8px" data-igb-left><b>Left out:</b> ${P.left.map(l=>`${esc(l.id)} — ${esc(l.why)}`).join(' · ')}</p>`:''}`:''}
-    <p class="hint">Which videos go in is chosen on <a href="#/${esc(STATE.sel)}/instagram" onclick="closeModal()">Profile → From Instagram → Videos</a>. A video with a flag (a year, a season word…) is published only when you press Keep on it on Pick Ads.</p>
-    <div class="row" style="justify-content:flex-end;gap:8px"><span class="hint" id="igbWhy">${esc(why)}</span><button onclick="closeModal()">Cancel</button><button class="primary" id="igbGo" ${can?'':'disabled'} onclick="igbRun()">Add ${P?.add.length||0} video${P?.add.length===1?'':'s'} as a batch</button></div>`;
+  const why = !IGB.offer ? 'Type the offer the videos are for.' : !areasOk ? 'Name the area (one ad set each): the area around the gym, never the whole country.' : !P?.add.length ? 'No video is ticked for this offer yet: press Use it on the ones you want.' : '';
+  const nAds = (P?.add.length||0) * Math.max(1, IGB.areas.length);
+  return `<div class="card" data-igv-words><h3 style="margin:0 0 6px">The batch</h3>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><label style="flex:2;min-width:220px">The offer<input id="igbOffer" list="igvOffers" value="${esc(IGB.offer)}" placeholder="the offer, in your words" onchange="igbWords()"></label><datalist id="igvOffers">${(d.offers||[]).map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
+        <label style="flex:1;min-width:140px">Audience<input id="igbAud" value="${esc(IGB.audience)}" placeholder="optional" onchange="igbWords()"></label>
+        <label style="flex:1;min-width:160px">Areas (comma between)<input id="igbAreas" value="${esc(IGB.areas.join(', '))}" onchange="IGB.areas=this.value.split(',').map(x=>x.trim()).filter(Boolean);igvRepaint()"></label></div>
+      <p class="hint" style="margin:6px 0 0">Your exact words. A video that names this offer, or names none, is used; one that names another offer, another length or the other sex is left out with the reason, and so is one already used for another offer or still running. One click moves any.</p></div>
+    ${igvLatest()}
+    ${IGV.note?`<div class="msg">${esc(IGV.note)}</div>`:''}
+    <div id="igvCard">${igvList()}</div>
+    <div class="wfoot" data-igv-foot><div style="flex:1;min-width:0">${P?`<b>${P.add.length} video${P.add.length===1?'':'s'} ticked for this offer</b>${P.cut.length?` · <span data-igb-cut>${P.cut.length} cut by the agent</span>`:''} · ${nAds} ad${nAds===1?'':'s'} · about US$${Math.max(0.01, P.usd).toFixed(2)}`:''}${why?`<div class="hint" id="igbWhy" style="margin:2px 0 0">${esc(why)}</div>`:'<span id="igbWhy"></span>'}</div>
+      <button class="primary" id="igbGo" style="white-space:nowrap;flex:none" ${can?'':'disabled'} onclick="igbRun()">Add ${P?.add.length||0} video${P?.add.length===1?'':'s'} as a batch</button></div>`;
+}
+async function igbWords(){
+  IGB.offer = ($('#igbOffer')?.value||'').trim(); IGB.audience = ($('#igbAud')?.value||'').trim();
+  IGV.offer = IGB.offer || null; IGV.audience = IGB.audience; IGV.gym = STATE.sel;
+  try { await igvLoad(); } catch(e){ IGV.note = e.message; }
+  igvRepaint();
 }
 function igbRun(){
-  const P = IGB.data?.plan; if (!P) return;
+  const P = IGV.data?.plan; if (!P) return;
   if (STATE.run && !STATE.run.done) return toast('A run is going: wait for it to end.');
-  closeModal();
   run({ kind:'instagram-videos-batch', gym:STATE.sel, words:{ offer:IGB.offer, audience:IGB.audience, locations:IGB.areas }, confirm:{ add:P.add.length, cut:P.cut.length } }, async()=>{
     const id = (STATE.run?.lines||[]).map(l=>String(l.line||'').match(/^BATCH (\S+)/)?.[1]).find(Boolean);
-    if (id && STATE.run?.code === 0) openReview(id); else render();
+    if (id && STATE.run?.code === 0) openReview(id); else { try { await igvLoad(); } catch {} igvRepaint(); }
   });
 }
 // ── Export ads as a zip (2026-12-18) ───────────────────────────────────────────────────────────────────────────
@@ -5057,7 +5109,7 @@ const IGS = { data:null, pick:null, gym:null, filter:'all', dups:false, msg:null
 async function loadInstagram(){ IGS.data = await api(`/api/client/${STATE.sel}/instagram`); IGS.gym = STATE.sel; IGS.pick = IGS.data.reading ? { photos: phDefaults(IGS.data) } : null; return IGS.data; }
 async function viewInstagram(v, seq=VIEW_SEQ){
   v.innerHTML = '<h1>From Instagram</h1><p class="sub">Loading…</p>';
-  try { if (IGS.gym !== STATE.sel || !IGS.data) await loadInstagram(); await igvLoad(); } catch(e){ if (seq===VIEW_SEQ) v.innerHTML = `<h1>From Instagram</h1><div class="empty">${esc(e.message)}</div>`; return; }
+  try { if (IGS.gym !== STATE.sel || !IGS.data) await loadInstagram(); } catch(e){ if (seq===VIEW_SEQ) v.innerHTML = `<h1>From Instagram</h1><div class="empty">${esc(e.message)}</div>`; return; }
   if (seq !== VIEW_SEQ) return;
   paintInstagram(v);
 }
@@ -5066,7 +5118,7 @@ function paintInstagram(v){
   const running = STATE.run && !STATE.run.done && /^instagram-read/.test(STATE.run.id||'');
   const handle = IGS.handle ?? (prof.instagram || r?.handle || prof.website_instagram || '');
   const n = k ? Object.values(k.photos).filter(x=>x.on).length : 0;
-  v.innerHTML = `<h1>From Instagram</h1><p class="sub">Reads the gym's latest 100 Instagram posts: every photo post and each photo in a carousel, sorted and proposed for you to tick. Nothing is kept until you add it. The gym's videos are read in the Videos card below.</p>
+  v.innerHTML = `<h1>From Instagram</h1><p class="sub">Reads the gym's latest 100 Instagram posts: every photo post and each photo in a carousel, sorted and proposed for you to tick. Nothing is kept until you add it. The gym's videos are read on Generate Creatives → <a href="#" onclick="igbOpen();return false">Add Instagram videos</a>, each time you make a batch.</p>
   ${d.meta_ready?'':`<div class="msg warn">Instagram is read through the Meta link, which is not set up yet. <a href="#" onclick="go('meta');return false">Meta link →</a></div>`}
   <div class="card"><h3>Read Instagram</h3>
     <div class="row"><span style="font-weight:600">@</span><input id="igHandle" value="${esc(handle)}" placeholder="the gym's handle" style="flex:1" oninput="IGS.handle=this.value"><select id="igPosts" style="width:auto" onchange="IGS.posts=Number(this.value)" title="how far back to read">${[100,200,300,500].filter(n=>n<=(d.max_posts||500)).map(n=>`<option value="${n}" ${n===(IGS.posts||d.default_posts||100)?'selected':''}>latest ${n} posts</option>`).join('')}</select><button class="primary" ${running||!d.meta_ready?'disabled':''} onclick="igRead()">${r?'Read again':'Read Instagram'}</button></div>
@@ -5076,14 +5128,14 @@ function paintInstagram(v){
   ${IGS.msg?`<div class="msg ${IGS.msg.cls}">${IGS.msg.html}</div>`:''}
   ${r&&k ? photoGrid('instagram', { hint: `Ticked to begin with: the gym's own premises, coach and member photos, not stock, without big lettering, and never a before-and-after. People photos are kept as references only, never put in an ad. Each photo links to its post.` }) +
     `<div class="wfoot"><span>${n?`Add ${n} photo${n===1?'':'s'}.`:'Nothing ticked.'}</span><div class="spacer"></div><button class="primary" ${n?'':'disabled'} onclick="igAccept()">Add to the gym</button></div>` : ''}
-  <div id="igvCard">${igvCard()}</div>`;
+  <p class="hint" data-igv-moved>The gym's Instagram videos are read, sorted for an offer and added as ads on Generate Creatives → <a href="#" onclick="igbOpen();return false">Add Instagram videos</a>: it reads the latest posts each time you open it.</p>`;
   renderRunBox();
 }
 
 // ── Instagram videos (2026-12-18): the gym's own posted videos, sorted for the offer the owner gives ───────────────
 // instagram-videos.mjs. Read (free, Meta read-only) → listen and look (two small calls a video, his click) → for the
 // offer typed: the ones that fit are ticked, the rest say why; one click moves any. Flags carry the second they happen.
-const IGV = { data:null, gym:null, offer:null, audience:null, open:null, note:'', seq:0 };
+const IGV = { data:null, gym:null, offer:null, audience:null, open:null, note:'', seq:0, auto:{} };
 async function igvLoad(){
   // Only the newest answer counts: two loads at once (the page opening twice, a sort while it opens) must not let an older one land last.
   const n = IGV.seq = (IGV.seq||0) + 1, fresh = IGV.gym !== STATE.sel;
@@ -5117,10 +5169,11 @@ function igvRow(v){
       ${v.caption?`<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">The post's caption (not in the ad)</summary><div class="hint" style="white-space:pre-wrap">${esc(v.caption)}</div></details>`:''}
     </div></div>`;
 }
-function igvCard(){
+/** The videos, grouped for the offer typed (the screen's own Use it / Leave out); every video when no offer is typed yet. */
+function igvList(){
   const d = IGV.data; if (!d) return '';
-  const running = STATE.run && !STATE.run.done && /^instagram-videos-/.test(STATE.run.id||'');
-  const vids = d.videos||[], waiting = vids.filter(v=>v.no_file), sorted = !!d.offer;
+  const vids = d.videos||[], sorted = !!d.offer;
+  if (!vids.length) return '';
   const groups = sorted ? [
     ['in-this','Names this offer · used', v=>v.fit?.in && v.fit.fit==='this'],
     ['in-general','Names no offer · used for this one', v=>v.fit?.in && v.fit.fit!=='this'],
@@ -5129,27 +5182,23 @@ function igvCard(){
     ['skip','Too long to read', v=>v.url && v.skip],
     ['nofile','Waiting for their file', v=>!v.url],
   ] : [['all','Every video', ()=>true]];
-  const nIn = vids.filter(v=>v.fit?.in).length;
-  return `<div class="card"><div class="row"><h3 style="margin:0">Videos <span class="pill">${vids.length}</span></h3><div class="spacer"></div>
-      <button ${running||!d.meta_ready||!d.ffmpeg?'disabled':''} onclick="igvRead()">${d.read_at?'Read the videos again':'Read the videos'}</button>
-      ${d.unread?`<button class="primary" ${running?'disabled':''} onclick="igvListen()">Listen and look at ${Math.min(d.unread,d.max_listen)} video${d.unread===1?'':'s'} (about US$${Math.max(0.01,Math.min(d.unread,d.max_listen)*d.usd_per_video).toFixed(2)})</button>`:''}</div>
-    <p class="hint" style="margin:8px 0 0">The gym's own Reels and video posts, downloaded so they can run as ads. Read through Meta, read-only and free, for the handle above. A post with licensed music has no download: drop the gym's file for it. The agent then listens to and looks at each new one by itself (two small calls a video, about US$${d.usd_per_video.toFixed(2)}), and you sort them for an offer below. Nothing is cut and nothing goes to Facebook from here.${d.ffmpeg?'':' <b>Needs ffmpeg on this Mac: run <code>brew install ffmpeg</code> once in Terminal.</b>'}</p>
-    ${d.read_at?`<p class="hint" style="margin:6px 0 0">Last read ${esc(new Date(d.read_at).toLocaleString())}: @${esc(d.handle)}, ${d.posts_read ?? '?'} posts. ${vids.length} video${vids.length===1?'':'s'}${waiting.length?`, <b>${waiting.length} waiting for their file</b>`:''}${d.unread?`, ${d.unread} not listened to yet`:''}.</p>`:''}
-    ${IGV.note?`<div class="msg">${esc(IGV.note)}</div>`:''}
-    ${vids.length?`<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><b>For the offer</b><input id="igvOffer" list="igvOffers" value="${esc(d.offer||'')}" placeholder="the offer, in your words" style="flex:1;min-width:220px"><datalist id="igvOffers">${(d.offers||[]).map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
-      <input id="igvAud" value="${esc(d.audience||'')}" placeholder="audience (optional)" style="width:160px"><button class="primary" onclick="igvSort()">Sort for this offer</button></div>
-      <p class="hint" style="margin:4px 0 0">${sorted?`<b>${nIn} used</b> for ${esc(d.offer)}. A video that names this offer, or names none, is used; one that names another offer, another length or the other sex is left out with the reason, and so is one already used for another offer. One click moves any.`:'Type the offer you are making (your exact words) to see which videos fit it.'}</p>`:''}
-    ${groups.map(([k,label,pick])=>{ const g = vids.filter(pick); return g.length?`<h4 style="margin:14px 0 4px">${label} <span class="pill">${g.length}</span></h4>${g.map(igvRow).join('')}`:''; }).join('')}
+  return `<div class="card"><h3 style="margin:0">Videos <span class="pill">${vids.length}</span></h3>
+    <p class="hint" style="margin:6px 0 0" data-igb-finish>${sorted?'Each video used is finished as an advert when it is added: the area on a tag clear of faces, an opening title in the speaker\'s own words, a year on a card redrawn without it, 1080 wide, and an end card with the offer and the link. A video with a flag (a year, a season word…) is published only when you press Keep on it on Pick Ads.':'Type the offer above (your exact words) to see which videos fit it.'}</p>
+    ${groups.map(([k,label,pick])=>{ const g = vids.filter(pick); return g.length?`<h4 style="margin:14px 0 4px" data-igv-group="${k}">${label} <span class="pill">${g.length}</span></h4>${g.map(igvRow).join('')}`:''; }).join('')}
   </div>`;
 }
-function igvRepaint(){ const el = $('#igvCard'); if (el) el.innerHTML = igvCard(); }
-function igvRead(){
-  const handle = ($('#igHandle')?.value || IGV.data?.handle || '').trim().replace(/^@/,''); if (!handle) return alert("Type the gym's Instagram handle first.");
-  IGV.note = '';
-  run({ kind:'instagram-videos-read', gym:STATE.sel, handle, posts: IGS.posts || IGV.data?.default_posts || 100 }, async()=>{ await igvLoad(); igvRepaint(); });
+function igvRepaint(){ const el = $('#igvScreen'); if (el){ el.innerHTML = igvScreen(); renderRunBox(); } }
+/** Read the latest posts (free, Meta read-only); the run listens to the new videos at its end. `auto`: started by the screen opening. */
+function igvRead(auto=false){
+  const handle = (IGB.handle || IGV.data?.handle || '').trim().replace(/^@/,'');
+  if (!handle) return auto ? null : alert("Type the gym's Instagram handle first.");
+  if (STATE.run && !STATE.run.done) return auto ? null : toast('A run is going: wait for it to end.');
+  IGV.note = ''; IGV.auto = { ...(IGV.auto||{}), [STATE.sel]: Date.now() };
+  const gym = STATE.sel;
+  run({ kind:'instagram-videos-read', gym, handle, posts: IGV.data?.default_posts || 100 }, async()=>{ if (STATE.sel!==gym) return; try { await igvLoad(); } catch {} igvRepaint(); });
+  igvRepaint();
 }
-function igvListen(){ if (STATE.run && !STATE.run.done) return toast('A run is going: wait for it to end.'); run({ kind:'instagram-videos-listen', gym:STATE.sel }, async()=>{ await igvLoad(); igvRepaint(); }); }
-async function igvSort(){ IGV.offer = ($('#igvOffer')?.value||'').trim(); IGV.audience = ($('#igvAud')?.value||'').trim(); try { await igvLoad(); } catch(e){ IGV.note = e.message; } igvRepaint(); }
+function igvListen(){ if (STATE.run && !STATE.run.done) return toast('A run is going: wait for it to end.'); const gym = STATE.sel; run({ kind:'instagram-videos-listen', gym }, async()=>{ if (STATE.sel!==gym) return; try { await igvLoad(); } catch {} igvRepaint(); }); igvRepaint(); }
 async function igvChoose(id, choice){
   try { IGV.data = await api(`/api/client/${STATE.sel}/instagram/videos/choose`, { method:'POST', body:{ offer: IGV.offer, audience: IGV.audience, id, choice } }); } catch(e){ toast(e.message, 'err'); }
   igvRepaint();
@@ -5828,6 +5877,22 @@ function partsGenerating(){
     part(BRIEF_PARTS[3], false, { text:`Done: ${p?.ads ?? 'the'} ads are made. Now choose the ones to run.`, label:'Pick Ads →', go:()=>openReview(STATE.batch, 'ads') }),
   ] };
 }
+/** Generate Creatives → Add Instagram videos: the offer and where → the latest posts read → the videos chosen → added as a batch. */
+const IGV_PARTS = ['Say the offer and where', 'Read the latest posts', 'Choose the videos', 'Add them as a batch'];
+function partsIgVideos(){
+  const d = IGV.data; if (!d || IGB.gym !== STATE.sel) return null;
+  const P = d.plan, going = !!(d.reading || d.listening) || (STATE.run && !STATE.run.done && /^instagram-videos-(read|listen)/.test(STATE.run.id||''));
+  const words = !!(IGB.offer && IGB.areas.length), read = !!d.read_at && !going && !d.unread, chosen = !!P?.add.length;
+  const show = (sel) => () => { const el = $(sel); if (el){ el.scrollIntoView({ block:'center' }); el.focus?.(); } };
+  return { parts: [
+    part(IGV_PARTS[0], words, { text: !IGB.offer ? 'Type the offer these videos are for, in your exact words.' : 'Name the area (one ad set each): the area around the gym, never the whole country.', label:'Show me', go: show(!IGB.offer ? '#igbOffer' : '#igbAreas') }),
+    part(IGV_PARTS[1], read, going ? { text:'Reading the latest posts and listening to the new videos. Nothing to press: this screen updates when it ends.' }
+      : d.unread ? { text:`${plur(d.unread,'video')} not listened to yet.`, label:'Listen and look…', go:()=>igvListen() }
+      : { text: d.read_at ? 'Read again to see the newest posts.' : "This gym's Instagram videos have not been read yet.", label:'Read again now', go:()=>igvRead() }),
+    part(IGV_PARTS[2], chosen, { text:'No video is ticked for this offer yet: press Use it on the ones you want.', label:'Show the videos ↓', go: show('#igvCard') }),
+    part(IGV_PARTS[3], false, { text:`${plur(P?.add.length||0,'video')} ticked${P?.cut.length?`, ${P.cut.length} to be cut`:''}: about US$${Math.max(0.01, P?.usd||0).toFixed(2)} to finish them as adverts.`, label:`Add ${plur(P?.add.length||0,'video')} as a batch`, go:()=>igbRun() }),
+  ] };
+}
 /** Step 4 · Pick Ads: open a batch → keep or exclude each ad → Stories versions → publish. */
 const PICK_PARTS = ['Open a batch', 'Keep or exclude each ad', 'Make Stories versions', 'Go to publish'];
 function partsReviewList(C){
@@ -5965,7 +6030,7 @@ function partsSetup(){
 function stepParts(){
   const C = CY.gym === STATE.sel ? CY.data : null, t = STATE.tab;
   if (onSetup()) return partsSetup();
-  return t==='survey' ? partsSurvey(C) : t==='results' ? partsResults(C) : t==='scenes' ? partsScenes(C) : t==='batch' ? partsBatch(C) : t==='generating' ? partsGenerating()
+  return t==='survey' ? partsSurvey(C) : t==='results' ? partsResults(C) : t==='scenes' ? partsScenes(C) : t==='batch' ? partsBatch(C) : t==='generating' ? partsGenerating() : t==='igvideos' ? partsIgVideos()
     : t==='review' ? (STATE.batch ? partsReview() : partsReviewList(C)) : t==='exports' ? partsExports(C) : t==='publish' ? (STATE.batch ? partsPublish() : partsExports(C)) : null;
 }
 function paintStepper(){
@@ -5992,7 +6057,7 @@ function paintStepper(){
 }
 function stpGo(){ const f = STP.go; if (f) f(); }
 // Every repaint of a step's screen repaints its indicator: the parts follow the form and the files, never a click here.
-for (const name of ['paintSurvey','paintResults','paintScenes','paintSceneAsks','paintBatch','paintDerived','paintGenerating','paintReview','paintCounts','paintFoot','paintPublish','viewReviewList','viewExports']) {
+for (const name of ['paintSurvey','paintResults','paintScenes','paintSceneAsks','paintBatch','paintDerived','paintGenerating','paintReview','paintCounts','paintFoot','paintPublish','viewReviewList','viewExports','igvRepaint']) {
   const f = window[name]; if (typeof f !== 'function') continue;
   window[name] = function(){ const r = f.apply(this, arguments); if (r && typeof r.then === 'function') r.then(()=>paintStepper(), ()=>{}); else { try { paintStepper(); } catch{} } return r; };
 }
